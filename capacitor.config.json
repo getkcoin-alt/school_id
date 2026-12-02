@@ -15,11 +15,13 @@
       "enabled": true
     },
     "SplashScreen": {
-      "launchAutoHide": false,
+      "launchAutoHide": true,
       "backgroundColor": "#242936",
       "androidScaleType": "CENTER_INSIDE",
       "showSpinner": true,
-      "spinnerColor": "#F05656"
+      "spinnerColor": "#F05656",
+      "launchShowDuration": 1200,
+      "launchFadeOutDuration": 150
     }
   }
 }
