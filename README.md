@@ -1,3 +1,5 @@
+> Android production app and signed APK build instructions are in [docs/ANDROID.md](docs/ANDROID.md).
+
 # ID Studio — school identity workspace
 
 > **Production backend:** see [`server/`](server/README.md). Build the frontend with

@@ -235,11 +235,11 @@ export async function pushChanges(prev, next, schoolId) {
     add: (s) =>
       run(async () => {
         const created = await api.post("/staff", { ...toStaff(s), schoolId: s.school });
-        if (s.photo?.startsWith("data:")) await api.upload(`/staff/${created.id}/photo`, { photo: await dataUrlToFile(s.photo) });
+        if (s.photo) await pushStaffPhoto(created.id, s, next.photoLibrary);
       }),
     update: (s, before) => {
       if (changed(toStaff(s), toStaff(before))) run(() => api.patch(`/staff/${s.id}`, toStaff(s)));
-      if (s.photo !== before.photo && s.photo?.startsWith("data:")) run(async () => api.upload(`/staff/${s.id}/photo`, { photo: await dataUrlToFile(s.photo) }));
+      if (s.photo !== before.photo) run(() => pushStaffPhoto(s.id, s, next.photoLibrary));
       if (s.printStatus === "Approved" && before.printStatus !== "Approved") staffApprove.push(s.id);
     },
     remove: (s) => run(() => api.del(`/staff/${s.id}`)),
@@ -313,4 +313,12 @@ function diff(before = [], after = [], { add, update, remove }) {
     else if (changed(item, a.get(id))) update?.(item, a.get(id));
   }
   for (const [id, item] of a) if (!b.has(id)) remove?.(item);
+}
+
+
+async function pushStaffPhoto(id, staff, library) {
+  const path = `/staff/${id}/photo`;
+  if (staff.photo?.startsWith("data:")) return api.upload(path, { photo: await dataUrlToFile(staff.photo, (staff.photoNo || "photo") + ".jpg") });
+  const asset = library.find((photo) => photo.src === staff.photo);
+  if (asset) return api.post(path, { photoAssetId: asset.id });
 }

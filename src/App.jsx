@@ -23,98 +23,35 @@ import {
   Guide,
   Activity,
 } from "./pages/Management.jsx";
-import { PrintOrders, Designs, PhotoUploads, OrderFormsPage } from "./pages/Production.jsx";
+import {
+  PrintOrders,
+  Designs,
+  PhotoUploads,
+  OrderFormsPage,
+} from "./pages/Production.jsx";
 import StudentPortal from "./pages/StudentPortal.jsx";
 import PortalLive from "./pages/PortalLive.jsx";
 import { Login, Onboard } from "./pages/Auth.jsx";
 import { clearFiles } from "./files.js";
-import { api, apiMode, auth, downloadFile, onAuthChange } from "./api/client.js";
+import {
+  api,
+  apiMode,
+  auth,
+  downloadFile,
+  onAuthChange,
+} from "./api/client.js";
 import { loadWorkspace, pushChanges, onApprovalReport } from "./api/sync.js";
 import { ROLE_FROM_API } from "./api/mappers.js";
 import CommandPalette from "./CommandPalette.jsx";
-const pageNames = {
-  overview: "Overview",
-  students: "Students",
-  invitations: "Student invitations",
-  review: "Review submissions",
-  staff: "Staff directory",
-  classes: "Classes & sections",
-  promotion: "Promote students",
-  orders: "Order forms",
-  designs: "Card & lanyard designs",
-  printing: "ID card printing",
-  photos: "Photo uploads",
-  settings: "Settings",
-  guide: "Getting started",
-  schools: "Schools",
-  agents: "Agents & vendors",
-  sessions: "Academic sessions",
-  activity: "Activity log",
-};
-const menuItems = {
-  school: [
-    [
-      "WORKSPACE",
-      ["overview", "dashboard"],
-      ["students", "students"],
-      ["invitations", "email"],
-      ["review", "review"],
-    ],
-    [
-      "SCHOOL MANAGEMENT",
-      ["staff", "user"],
-      ["classes", "layers"],
-      ["sessions", "calendar"],
-      ["promotion", "up"],
-    ],
-    [
-      "PRODUCTION",
-      ["orders", "file"],
-      ["designs", "design"],
-      ["printing", "print"],
-      ["photos", "image"],
-    ],
-    ["MANAGEMENT", ["activity", "clock"]],
-  ],
-  super: [
-    [
-      "WORKSPACE",
-      ["overview", "dashboard"],
-      ["schools", "school"],
-      ["agents", "briefcase"],
-      ["review", "review"],
-    ],
-    [
-      "PRODUCTION",
-      ["printing", "print"],
-      ["photos", "image"],
-      ["orders", "file"],
-      ["designs", "design"],
-    ],
-    ["MANAGEMENT", ["sessions", "calendar"], ["activity", "clock"]],
-  ],
-  premium: [
-    ["WORKSPACE", ["overview", "dashboard"], ["schools", "school"], ["sessions", "calendar"]],
-    [
-      "PRODUCTION",
-      ["photos", "fileUp"],
-      ["printing", "print"],
-      ["orders", "file"],
-      ["designs", "design"],
-    ],
-  ],
-  regular: [
-    [
-      "WORKSPACE",
-      ["overview", "dashboard"],
-      ["schools", "school"],
-      ["sessions", "calendar"],
-      ["photos", "fileUp"],
-      ["printing", "print"],
-      ["orders", "file"],
-    ],
-  ],
-};
+import PhoneApp from "./PhoneApp.jsx";
+import PhoneWorkspace, { PhoneHome } from "./PhoneWorkspace.jsx";
+import { nativeApp } from "./native.js";
+
+const wantsPhoneLayout = () =>
+  nativeApp ||
+  /^\/app\/?$/.test(window.location.pathname) ||
+  window.matchMedia("(max-width: 760px)").matches;
+import { pageNames, menuItems } from "./navigation.js";
 /**
  * With VITE_API_URL set the app runs against the production API: people sign in,
  * see only what their role allows and every change is saved on the server.
@@ -124,29 +61,48 @@ export default function Root() {
   const params = new URLSearchParams(window.location.search);
   const [state, setState] = useState(apiMode ? "loading" : "demo");
   const [initialData, setInitialData] = useState(null);
+  const [connectionError, setConnectionError] = useState("");
+  const loadVersion = useRef(0);
   const [onboard, setOnboard] = useState(params.get("onboard"));
   const invite = params.get("invite");
   const start = async () => {
+    const version = ++loadVersion.current;
+    setState("loading");
+    setConnectionError("");
     try {
       const school = new URLSearchParams(window.location.search).get("school");
-      setInitialData(await loadWorkspace(school));
+      const workspace = await loadWorkspace(school);
+      if (version !== loadVersion.current) return;
+      setInitialData(workspace);
       setState("ready");
-    } catch {
-      setState("login");
+    } catch (error) {
+      if (version !== loadVersion.current) return;
+      setInitialData(null);
+      setConnectionError(error.message);
+      setState(error.status === 401 ? "login" : "error");
     }
   };
   useEffect(() => {
     if (!apiMode || invite || onboard) return;
-    auth.restore().then((ok) => (ok ? start() : setState("login")));
+    auth
+      .restore()
+      .then((ok) => (ok ? start() : setState("login")))
+      .catch((error) => {
+        setConnectionError(error.message);
+        setState("error");
+      });
     return onAuthChange(() => {
       // Switching account (open account / return to super admin / sign in):
       // start on that account's own overview, not the page the last one was on.
       window.history.replaceState({}, "", auth.takeLanding() || "/");
-      if (!auth.isSignedIn()) setState("login");
-      else start();
+      if (!auth.isSignedIn()) {
+        loadVersion.current++;
+        setInitialData(null);
+        setState("login");
+      } else start();
     });
   }, [onboard]);
-  if (!apiMode) return <App />;
+  if (!apiMode) return wantsPhoneLayout() ? <PhoneApp /> : <App />;
   if (invite)
     return (
       <div className="student-shell">
@@ -169,12 +125,55 @@ export default function Root() {
       />
     );
   if (state === "login") return <Login />;
-  if (state !== "ready") return <div className="auth-shell"><p className="muted">Loading your workspace…</p></div>;
-  return <App key={initialData.me.id + (auth.impersonating()?.id || "")} live initialData={initialData} />;
+  if (state === "error")
+    return (
+      <main className="auth-shell">
+        <section className="auth-card">
+          <img src="/logo.svg" className="auth-logo" alt="ID Studio" />
+          <h1>Reconnect to your workspace</h1>
+          <p role="alert">
+            {connectionError || "Check your internet connection and try again."}
+          </p>
+          <Button
+            onClick={() =>
+              auth
+                .restore()
+                .then((ok) => (ok ? start() : setState("login")))
+                .catch((error) => setConnectionError(error.message))
+            }
+          >
+            Try again
+          </Button>
+          <Button variant="secondary" onClick={() => auth.logout()}>
+            Sign out
+          </Button>
+        </section>
+      </main>
+    );
+  if (state !== "ready")
+    return (
+      <div className="auth-shell">
+        <p className="muted">Loading your workspace…</p>
+      </div>
+    );
+  return (
+    <App
+      key={initialData.me.id + (auth.impersonating()?.id || "")}
+      live
+      initialData={initialData}
+    />
+  );
 }
 
 function App({ live = false, initialData = null }) {
   const initial = new URLSearchParams(window.location.search);
+  const [phoneView, setPhoneView] = useState(wantsPhoneLayout);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 760px)");
+    const resize = () => setPhoneView(wantsPhoneLayout());
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
   const [data, setData] = useState(() => initialData || loadData()),
     [role, setRole] = useState(
       live
@@ -216,6 +215,12 @@ function App({ live = false, initialData = null }) {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 5000);
   };
+  useEffect(() => {
+    const report = (event) =>
+      notify(event.detail || "The Android action could not finish.", "error");
+    window.addEventListener("native-error", report);
+    return () => window.removeEventListener("native-error", report);
+  }, []);
   const replaceData = (next) => {
     dataRef.current = next;
     setData(next);
@@ -223,6 +228,8 @@ function App({ live = false, initialData = null }) {
   const reload = async () => {
     const { schoolId: sid, session: sess } = viewRef.current;
     const next = await loadWorkspace(sid, sess);
+    if (sid !== viewRef.current.schoolId || sess !== viewRef.current.session)
+      return;
     replaceData(next);
     // Opening another school starts on that school's own current session.
     if (live && !sess && next.currentSession) {
@@ -244,9 +251,12 @@ function App({ live = false, initialData = null }) {
     replaceData(next);
     if (!live || next === prev) return;
     setSyncing((n) => n + 1);
+    const targetSchoolId = viewRef.current.schoolId;
     queue.current = queue.current
-      .then(() => pushChanges(prev, next, viewRef.current.schoolId))
-      .catch((e) => notify(e.message || "Could not save. Please try again.", "error"))
+      .then(() => pushChanges(prev, next, targetSchoolId))
+      .catch((e) =>
+        notify(e.message || "Could not save. Please try again.", "error"),
+      )
       .then(() => reload().catch(() => {}))
       .finally(() => setSyncing((n) => n - 1));
   };
@@ -269,6 +279,26 @@ function App({ live = false, initialData = null }) {
       ),
     );
   }, []);
+  // Student submissions arrive from a separate portal session.
+  useEffect(() => {
+    if (!live || !["students", "review", "invitations"].includes(page)) return;
+    let refreshing = false;
+    const refreshSubmissions = () => {
+      if (refreshing || document.hidden || syncing > 0) return;
+      refreshing = true;
+      reload()
+        .catch(() => {})
+        .finally(() => {
+          refreshing = false;
+        });
+    };
+    window.addEventListener("focus", refreshSubmissions);
+    const timer = window.setInterval(refreshSubmissions, 20_000);
+    return () => {
+      window.removeEventListener("focus", refreshSubmissions);
+      window.clearInterval(timer);
+    };
+  }, [live, page, syncing]);
   // Switching school or session loads that slice of data from the server.
   const firstLoad = useRef(true);
   useEffect(() => {
@@ -315,6 +345,25 @@ function App({ live = false, initialData = null }) {
     }
     window.history.replaceState({}, "", u);
   }, [role, page, schoolId]);
+  useEffect(() => {
+    const restorePage = () => {
+      const params = new URLSearchParams(window.location.search);
+      const previousPage = params.get("page");
+      setPage(
+        Object.hasOwn(pageNames, previousPage) ? previousPage : "overview",
+      );
+      setMobileNav(false);
+      setFocus(null);
+      const previousSchool = params.get("school");
+      if (
+        dataRef.current.schools.some((school) => school.id === previousSchool)
+      ) {
+        setSchoolId(previousSchool);
+      }
+    };
+    window.addEventListener("popstate", restorePage);
+    return () => window.removeEventListener("popstate", restorePage);
+  }, []);
   // Ctrl/Cmd + K opens universal search from anywhere.
   useEffect(() => {
     const onKey = (e) => {
@@ -329,7 +378,7 @@ function App({ live = false, initialData = null }) {
   }, []);
   // Clicking anywhere outside the notifications panel closes it.
   useEffect(() => {
-    if (!notifications) return;
+    if (!notifications || phoneView) return;
     const close = (e) => {
       if (!notifRef.current?.contains(e.target)) setNotifications(false);
     };
@@ -339,7 +388,7 @@ function App({ live = false, initialData = null }) {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("touchstart", close);
     };
-  }, [notifications]);
+  }, [notifications, phoneView]);
   useEffect(() => {
     const listener = (e) => {
       if (e.key === "Escape") {
@@ -362,9 +411,19 @@ function App({ live = false, initialData = null }) {
   const school = availableSchools.find((s) => s.id === schoolId) ||
     availableSchools[0] ||
     data.schools[0] || { id: "", name: "No school yet", short: "—" };
-  const go = (target) => {
+  const go = (target, record = null) => {
+    if (target !== page) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("page", target);
+      url.searchParams.set("school", viewRef.current.schoolId);
+      window.history.pushState({}, "", url);
+    }
     setPage(target);
+    if (record && target === "review")
+      setFocus({ type: "student", id: record });
     setMobileNav(false);
+    setOpenRoles(false);
+    setNotifications(false);
     window.scrollTo({ top: 0, behavior: "instant" });
   };
   const switchRole = (id) => {
@@ -384,21 +443,23 @@ function App({ live = false, initialData = null }) {
   const userProfile = live
     ? { name: data.me.name, email: data.me.email, phone: "" }
     : data.profiles?.[role] ||
-    (role === "school"
-      ? data.profile
-      : role === "super"
-        ? {
-            name: "Platform Admin",
-            email: "admin@idstudio.example",
-            phone: "9876500999",
-          }
-        : data.agents.find(
-            (a) => a.id === (role === "regular" ? "AG-002" : "AG-001"),
-          ) || data.profile);
+      (role === "school"
+        ? data.profile
+        : role === "super"
+          ? {
+              name: "Platform Admin",
+              email: "admin@idstudio.example",
+              phone: "9876500999",
+            }
+          : data.agents.find(
+              (a) => a.id === (role === "regular" ? "AG-002" : "AG-001"),
+            ) || data.profile);
   const ctx = {
     data,
     update,
     live,
+    phoneView,
+    sessions: data.sessions,
     api,
     reload,
     permissions: data.permissions || {},
@@ -429,7 +490,10 @@ function App({ live = false, initialData = null }) {
   ).length;
   const unread = data.notifications.filter((n) => !n.read).length;
   // The school's current session (what everyone works in by default).
-  const currentName = data.sessions.find((s) => s.active)?.name || data.schoolCurrentSession || "";
+  const currentName =
+    data.sessions.find((s) => s.active)?.name ||
+    data.schoolCurrentSession ||
+    "";
   const roleControl = (
     <div className="role-switcher">
       <button
@@ -532,40 +596,115 @@ function App({ live = false, initialData = null }) {
       content = <OrderFormsPage ctx={ctx} />;
       break;
     default:
-      content = <Dashboard ctx={ctx} />;
+      content = phoneView ? <PhoneHome ctx={ctx} /> : <Dashboard ctx={ctx} />;
   }
-  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
+  const shortcut = /Mac|iPhone|iPad/.test(
+    navigator.platform || navigator.userAgent,
+  )
+    ? "⌘"
+    : "Ctrl";
   // Pages and quick actions offered by universal search for this panel.
   const palettePages = [
     ...(menuItems[role] || menuItems.school).flatMap(([, ...items]) => items),
     ["settings", "settings"],
     ["guide", "help"],
   ].map(([key, icon]) => [key, pageNames[key], icon]);
-  const act = (title, icon, target, name, keywords) => ({ title, icon, keywords, run: (x) => x.go(target, name) });
-  const paletteActions = {
-    school: [
-      act("Add a student", "plus", "students", "addStudent", "new student create"),
-      act("Import students from Excel", "upload", "students", "import", "upload sheet csv"),
-      act("Send student links", "email", "invitations", null, "invite email"),
-      act("Review submissions", "review", "review", null, "approve"),
-      act("Create a print batch", "print", "printing", "createBatch", "print order"),
-      act("Start the next session", "calendar", "sessions", "nextSession", "academic year new session"),
-    ],
-    super: [
-      act("Add a school", "plus", "schools", "addSchool", "new school create"),
-      act("Add an agent", "briefcase", "agents", "addAgent", "new agent vendor"),
-      act("Create a print batch", "print", "printing", "createBatch", "print order"),
-      act("Start the next session", "calendar", "sessions", "nextSession", "academic year new session"),
-    ],
-    premium: [
-      act("Create a print batch", "print", "printing", "createBatch", "print order"),
-      act("Start the next session", "calendar", "sessions", "nextSession", "academic year new session"),
-    ],
-    regular: [
-      act("Create a print batch", "print", "printing", "createBatch", "print order"),
-      act("Start the next session", "calendar", "sessions", "nextSession", "academic year new session"),
-    ],
-  }[role] || [];
+  const act = (title, icon, target, name, keywords) => ({
+    title,
+    icon,
+    keywords,
+    run: (x) => x.go(target, name),
+  });
+  const paletteActions =
+    {
+      school: [
+        act(
+          "Add a student",
+          "plus",
+          "students",
+          "addStudent",
+          "new student create",
+        ),
+        act(
+          "Import students from Excel",
+          "upload",
+          "students",
+          "import",
+          "upload sheet csv",
+        ),
+        act("Send student links", "email", "invitations", null, "invite email"),
+        act("Review submissions", "review", "review", null, "approve"),
+        act(
+          "Create a print batch",
+          "print",
+          "printing",
+          "createBatch",
+          "print order",
+        ),
+      ],
+      super: [
+        act(
+          "Add a school",
+          "plus",
+          "schools",
+          "addSchool",
+          "new school create",
+        ),
+        act(
+          "Add an agent",
+          "briefcase",
+          "agents",
+          "addAgent",
+          "new agent vendor",
+        ),
+        act(
+          "Create a print batch",
+          "print",
+          "printing",
+          "createBatch",
+          "print order",
+        ),
+        act(
+          "Start the next session",
+          "calendar",
+          "sessions",
+          "nextSession",
+          "academic year new session",
+        ),
+      ],
+      premium: [
+        act(
+          "Create a print batch",
+          "print",
+          "printing",
+          "createBatch",
+          "print order",
+        ),
+        act(
+          "Start the next session",
+          "calendar",
+          "sessions",
+          "nextSession",
+          "academic year new session",
+        ),
+      ],
+      regular: [
+        act(
+          "Create a print batch",
+          "print",
+          "printing",
+          "createBatch",
+          "print order",
+        ),
+        act(
+          "Start the next session",
+          "calendar",
+          "sessions",
+          "nextSession",
+          "academic year new session",
+        ),
+      ],
+    }[role] || [];
   const runPalette = (item) => {
     setSearchOpen(false);
     if (!item) return;
@@ -587,7 +726,15 @@ function App({ live = false, initialData = null }) {
     });
   };
   return (
-    <div className={role === "student" ? "student-shell" : "app-shell"}>
+    <div
+      className={
+        role === "student"
+          ? "student-shell"
+          : phoneView
+            ? "phone-workspace"
+            : "app-shell"
+      }
+    >
       {role === "student" ? (
         <>
           <header className="student-top">
@@ -601,6 +748,59 @@ function App({ live = false, initialData = null }) {
           </header>
           <StudentPortal ctx={ctx} />
         </>
+      ) : phoneView ? (
+        <PhoneWorkspace
+          ctx={ctx}
+          page={page}
+          pageNames={pageNames}
+          groups={menuItems[role] || menuItems.school}
+          selectedRole={selectedRole}
+          onRoles={() => setOpenRoles(true)}
+          onSearch={() => setSearchOpen(true)}
+          onNotifications={() => setNotifications(true)}
+          onSwitchAccount={() => setOpenRoles(true)}
+          onLogout={() => {
+            if (syncing)
+              return notify(
+                "Please wait until your changes finish saving.",
+                "error",
+              );
+            auth.logout().catch((error) => notify(error.message, "error"));
+          }}
+          hasUnread={unread > 0}
+          reviewCount={reviewCount}
+        >
+          {syncing > 0 && (
+            <p role="status" className="phone-save-status">
+              Saving changes…
+            </p>
+          )}
+          {live && auth.impersonating() && (
+            <div className="phone-account-notice" role="status">
+              <span>Working as {data.me.name}</span>
+              <Button
+                variant="secondary"
+                onClick={() => auth.stopImpersonating()}
+              >
+                Return to your account
+              </Button>
+            </div>
+          )}
+          {currentName &&
+            session !== currentName &&
+            !["sessions", "schools", "agents"].includes(page) && (
+              <div className="phone-account-notice">
+                <span>Viewing {session}</span>
+                <Button
+                  variant="secondary"
+                  onClick={() => setSession(currentName)}
+                >
+                  Switch to {currentName}
+                </Button>
+              </div>
+            )}
+          {content}
+        </PhoneWorkspace>
       ) : (
         <>
           {live && syncing > 0 && <div className="sync-indicator">Saving…</div>}
@@ -709,11 +909,15 @@ function App({ live = false, initialData = null }) {
               <div className="impersonation-bar" role="status">
                 <Icon name="userCog" size={15} />
                 <span>
-                  You are working as <strong>{data.me.name}</strong> ({selectedRole.name}).
-                  Every action is logged under your super admin account.
+                  You are working as <strong>{data.me.name}</strong> (
+                  {selectedRole.name}). Every action is logged under your
+                  account.
                 </span>
-                <Button variant="secondary" onClick={() => auth.stopImpersonating()}>
-                  Return to super admin
+                <Button
+                  variant="secondary"
+                  onClick={() => auth.stopImpersonating()}
+                >
+                  Return to your account
                 </Button>
               </div>
             )}
@@ -790,9 +994,19 @@ function App({ live = false, initialData = null }) {
                             if (!n.read)
                               update((d) => ({
                                 ...d,
-                                notifications: d.notifications.map((x) => (x.id === n.id ? { ...x, read: true } : x)),
+                                notifications: d.notifications.map((x) =>
+                                  x.id === n.id ? { ...x, read: true } : x,
+                                ),
                               }));
-                            go(n.link && pageNames[n.link] ? n.link : n.title.includes("PDF") ? "photos" : n.title.toLowerCase().includes("batch") ? "printing" : "review");
+                            go(
+                              n.link && pageNames[n.link]
+                                ? n.link
+                                : n.title.includes("PDF")
+                                  ? "photos"
+                                  : n.title.toLowerCase().includes("batch")
+                                    ? "printing"
+                                    : "review",
+                            );
                             setNotifications(false);
                           }}
                         >
@@ -813,7 +1027,9 @@ function App({ live = false, initialData = null }) {
               <div className="workspace-context">
                 <div>
                   <span className="demo-dot" />
-                  <span>{live ? school.name.toUpperCase() : "DEMO WORKSPACE"}</span>
+                  <span>
+                    {live ? school.name.toUpperCase() : "DEMO WORKSPACE"}
+                  </span>
                   <span className="context-divider">/</span>
                   <span>
                     {live
@@ -841,20 +1057,28 @@ function App({ live = false, initialData = null }) {
                   </select>
                 </div>
               </div>
-              {currentName && session !== currentName && !["sessions", "schools", "agents"].includes(page) && (
-                <div className="session-banner" role="status">
-                  <Icon name="calendar" size={16} />
-                  <span>
-                    You are viewing <strong>{session}</strong>{session > currentName ? " (upcoming)" : " (past)"}. The current session is <strong>{currentName}</strong>; changes here apply to {session}.
-                  </span>
-                  <Button variant="secondary" onClick={() => setSession(currentName)}>
-                    Switch to {currentName}
-                  </Button>
-                </div>
-              )}
+              {currentName &&
+                session !== currentName &&
+                !["sessions", "schools", "agents"].includes(page) && (
+                  <div className="session-banner" role="status">
+                    <Icon name="calendar" size={16} />
+                    <span>
+                      You are viewing <strong>{session}</strong>
+                      {session > currentName ? " (upcoming)" : " (past)"}. The
+                      current session is <strong>{currentName}</strong>; changes
+                      here apply to {session}.
+                    </span>
+                    <Button
+                      variant="secondary"
+                      onClick={() => setSession(currentName)}
+                    >
+                      Switch to {currentName}
+                    </Button>
+                  </div>
+                )}
               {content}
               <footer className="main-footer">
-                <span>Software is powered by CTC. All rights reserved.</span>
+                <span>Powered by CTC ID SOLUTIONS. All rights reserved.</span>
                 <span>A little less admin. A lot more school.</span>
                 <button onClick={() => go("guide")}>
                   Need a hand? <Icon name="upRight" size={13} />
@@ -863,6 +1087,103 @@ function App({ live = false, initialData = null }) {
             </main>
           </div>
         </>
+      )}
+      {phoneView && openRoles && (
+        <Modal title="Your account" onClose={() => setOpenRoles(false)}>
+          <div className="modal-body phone-menu">
+            <div className="phone-account-summary">
+              <Avatar name={userProfile.name} size={44} />
+              <div>
+                <strong>{userProfile.name}</strong>
+                <small>{userProfile.email}</small>
+                <small>{selectedRole.name}</small>
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              icon="settings"
+              onClick={() => go("settings")}
+            >
+              Account settings
+            </Button>
+            {auth.impersonating() && (
+              <Button
+                variant="secondary"
+                onClick={() => auth.stopImpersonating()}
+              >
+                Return to your account
+              </Button>
+            )}
+            <Button
+              icon="logOut"
+              disabled={syncing > 0}
+              onClick={() => auth.logout()}
+            >
+              Sign out
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {phoneView && notifications && (
+        <Modal title="Notifications" onClose={() => setNotifications(false)}>
+          <div className="modal-body notification-list">
+            {unread > 0 && (
+              <Button
+                variant="text"
+                onClick={() =>
+                  update((d) => ({
+                    ...d,
+                    notifications: d.notifications.map((n) => ({
+                      ...n,
+                      read: true,
+                    })),
+                  }))
+                }
+              >
+                Mark all as read
+              </Button>
+            )}
+            {data.notifications.length === 0 && (
+              <p className="muted">No notifications yet.</p>
+            )}
+            {data.notifications.map((notice) => (
+              <button
+                key={notice.id}
+                className="phone-menu-row notification-row"
+                onClick={() => {
+                  if (!notice.read)
+                    update((d) => ({
+                      ...d,
+                      notifications: d.notifications.map((n) =>
+                        n.id === notice.id ? { ...n, read: true } : n,
+                      ),
+                    }));
+                  go(
+                    notice.link && pageNames[notice.link]
+                      ? notice.link
+                      : notice.title.includes("PDF")
+                        ? "photos"
+                        : notice.title.toLowerCase().includes("batch")
+                          ? "printing"
+                          : "review",
+                  );
+                }}
+              >
+                <span
+                  className="notification-indicator"
+                  data-unread={!notice.read || undefined}
+                  aria-label={notice.read ? "Read" : "Unread"}
+                  role="img"
+                />
+                <span>
+                  <strong>{notice.title}</strong>
+                  <small>{notice.text}</small>
+                </span>
+                <Icon name="chevron" size={16} />
+              </button>
+            ))}
+          </div>
+        </Modal>
       )}
       {toast && (
         <div role="status" className={`toast ${toast.tone}`}>
@@ -925,12 +1246,25 @@ function AccountMenu({ me, roleName, syncing, notify }) {
     [q, setQ] = useState("");
   const canOpen = me.role === "SUPER_ADMIN" && !auth.impersonating();
   useEffect(() => {
-    if (picker) api.get("/users").then((r) => setUsers(r.items.filter((u) => u.role !== "SUPER_ADMIN"))).catch((e) => notify(e.message, "error"));
+    if (picker)
+      api
+        .get("/users")
+        .then((r) => setUsers(r.items.filter((u) => u.role !== "SUPER_ADMIN")))
+        .catch((e) => notify(e.message, "error"));
   }, [picker]);
-  const list = users.filter((u) => `${u.name} ${u.email} ${u.schoolName || ""} ${u.agentCode || ""}`.toLowerCase().includes(q.toLowerCase()));
+  const list = users.filter((u) =>
+    `${u.name} ${u.email} ${u.schoolName || ""} ${u.agentCode || ""}`
+      .toLowerCase()
+      .includes(q.toLowerCase()),
+  );
   return (
     <div className="role-switcher">
-      <button className="role-trigger" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu">
+      <button
+        className="role-trigger"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+      >
         <span className="role-icon">
           <Icon name="user" size={17} />
         </span>
@@ -942,17 +1276,26 @@ function AccountMenu({ me, roleName, syncing, notify }) {
       </button>
       {open && (
         <>
-          <button className="popover-dismiss" aria-label="Close account menu" onClick={() => setOpen(false)} />
+          <button
+            className="popover-dismiss"
+            aria-label="Close account menu"
+            onClick={() => setOpen(false)}
+          />
           <div className="role-menu" role="menu">
             <p>{me.email}</p>
             {canOpen && (
-              <button role="menuitem" onClick={() => (setPicker(true), setOpen(false))}>
+              <button
+                role="menuitem"
+                onClick={() => (setPicker(true), setOpen(false))}
+              >
                 <span>
                   <Icon name="userCog" />
                 </span>
                 <div>
                   <strong>Open a school or agent account</strong>
-                  <small>Work as them with full rights; actions stay logged to you</small>
+                  <small>
+                    Work as them with full rights; actions stay logged to you
+                  </small>
                 </div>
               </button>
             )}
@@ -961,17 +1304,31 @@ function AccountMenu({ me, roleName, syncing, notify }) {
                 <Icon name="logOut" />
               </span>
               <div>
-                <strong>{auth.impersonating() ? "Return to super admin" : "Sign out"}</strong>
-                <small>{syncing ? "Saving changes…" : "All changes are saved"}</small>
+                <strong>
+                  {auth.impersonating() ? "Return to your account" : "Sign out"}
+                </strong>
+                <small>
+                  {syncing ? "Saving changes…" : "All changes are saved"}
+                </small>
               </div>
             </button>
           </div>
         </>
       )}
       {picker && (
-        <Modal title="Open an account" subtitle="Choose a school admin or agent login." onClose={() => setPicker(false)}>
+        <Modal
+          title="Open an account"
+          subtitle="Choose a school admin or agent login."
+          onClose={() => setPicker(false)}
+        >
           <div className="modal-body">
-            <input className="search-input" placeholder="Search by name, email, school or agent code" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+            <input
+              className="search-input"
+              placeholder="Search by name, email, school or agent code"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              autoFocus
+            />
             <div className="account-list">
               {list.map((u) => (
                 <button
@@ -989,7 +1346,10 @@ function AccountMenu({ me, roleName, syncing, notify }) {
                   <span>
                     <strong>{u.name}</strong>
                     <small>
-                      {u.role === "AGENT" ? `Agent ${u.agentCode} · ${u.agentTier?.toLowerCase()}` : u.schoolName} · {u.email}
+                      {u.role === "AGENT"
+                        ? `Agent ${u.agentCode} · ${u.agentTier?.toLowerCase()}`
+                        : u.schoolName}{" "}
+                      · {u.email}
                       {u.status === "INVITED" ? " · setup pending" : ""}
                     </small>
                   </span>

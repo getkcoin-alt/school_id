@@ -17,6 +17,7 @@ import {
   DateInput,
 } from "../components.jsx";
 import { auth } from "../api/client.js";
+import { findLibraryPhoto, LibraryPicker, PhotoCrop, photoNumber } from "./Students.jsx";
 import { STATES, citiesOf } from "../india.js";
 import {
   uid,
@@ -70,7 +71,7 @@ export function Logins({ ctx, schoolId, agentId, defaultName = "", defaultEmail 
             ? `Setup email sent ${new Date(u.setupEmail.sentAt).toLocaleString("en-IN")}`
             : u.setupEmail.status === "FAILED"
               ? `Setup email failed: ${u.setupEmail.error || "unknown error"}`
-              : `Setup email not delivered yet${u.setupEmail.error ? `: ${u.setupEmail.error}` : ""}`;
+              : `Setup email queued${u.setupEmail.error ? ` · retrying after: ${u.setupEmail.error}` : ""}`;
   return (
     <div className="logins">
       <h3>Logins</h3>
@@ -86,12 +87,12 @@ export function Logins({ ctx, schoolId, agentId, defaultName = "", defaultEmail 
           </div>
           <span className="row-actions">
             {u.status === "INVITED" && (
-              <Button variant="secondary" icon="send" disabled={busy} onClick={() => run(() => ctx.api.post(`/users/${u.id}/resend-invite`, {}), `Setup email sent to ${u.email}.`)}>
+              <Button type="button" variant="secondary" icon="send" disabled={busy} onClick={() => run(() => ctx.api.post(`/users/${u.id}/resend-invite`, {}), `Setup email queued for ${u.email}.`)}>
                 Resend setup email
               </Button>
             )}
-            {ctx.role === "super" && u.status !== "DISABLED" && (
-              <Button variant="secondary" icon="userCog" onClick={() => auth.impersonate(u.id).catch((e) => ctx.notify(e.message, "error"))}>
+            {!auth.impersonating() && (ctx.role === "super" || (schoolId && ["premium", "regular"].includes(ctx.role))) && u.status !== "DISABLED" && (
+              <Button type="button" variant="secondary" icon="userCog" onClick={() => auth.impersonate(u.id).catch((e) => ctx.notify(e.message, "error"))}>
                 Open account
               </Button>
             )}
@@ -112,7 +113,8 @@ export function Logins({ ctx, schoolId, agentId, defaultName = "", defaultEmail 
           <Button
             icon="plus"
             disabled={busy || name.trim().length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)}
-            onClick={() => run(() => ctx.api.post("/users", schoolId ? { role: "SCHOOL_ADMIN", schoolId, name: name.trim(), email: email.trim() } : { role: "AGENT", agentId, name: name.trim(), email: email.trim() }), `Login created. A setup email was sent to ${email.trim()}.`).then(() => setEmail(""))}
+            type="button"
+            onClick={() => run(() => ctx.api.post("/users", schoolId ? { role: "SCHOOL_ADMIN", schoolId, name: name.trim(), email: email.trim() } : { role: "AGENT", agentId, name: name.trim(), email: email.trim() }), `Login created. A setup email was queued for ${email.trim()}.`).then(() => setEmail(""))}
           >
             {schoolId ? "Add school admin login" : "Add agent login"}
           </Button>
@@ -802,7 +804,7 @@ export function Agents({ ctx }) {
           subtitle="A clear profile and the right level of access."
           onClose={() => setEdit(null)}
         >
-          <form onSubmit={save}>
+          <form onSubmit={save} className="agent-editor">
             <div className="modal-body form-grid">
               {[
                 ["name", "Agent name"],
@@ -977,7 +979,10 @@ export function Staff({ ctx }) {
   const [query, setQuery] = useState(""),
     [edit, setEdit] = useState(null),
     [remove, setRemove] = useState(null),
-    [newRole, setNewRole] = useState("");
+    [newRole, setNewRole] = useState(""),
+    [cropFile, setCropFile] = useState(null);
+  const library = data.photoLibrary.filter((photo) => photo.school === school.id);
+  const selectPhoto = (src, name) => setEdit((previous) => ({ ...previous, photo: src, photoNo: photoNumber(name) }));
   const rows = data.staff.filter(
     (s) =>
       s.school === school.id &&
@@ -988,6 +993,7 @@ export function Staff({ ctx }) {
   const staffCustom = data.customFields.filter((f) => f.school === school.id && f.audience === "staff" && f.enabled !== false);
   const save = (e) => {
     e.preventDefault();
+    if (cropFile) return;
     const missing = [
       ...STAFF_FIELDS.filter(([k]) => staffOn(k) && staffReq.includes(k) && !String(edit[k] || "").trim()).map(([, l]) => l),
       ...staffCustom.filter((f) => f.required && !String(edit.custom?.[f.id] || "").trim()).map((f) => f.name),
@@ -1091,9 +1097,9 @@ export function Staff({ ctx }) {
                       </div>
                     </div>
                   </td>
-                  <td>{s.role}</td>
+                  <td className="upper">{s.role}</td>
                   <td>
-                    {s.email}
+                    <span className="upper">{s.email}</span>
                     <small className="block muted">{s.phone}</small>
                   </td>
                   <td>
@@ -1157,7 +1163,7 @@ export function Staff({ ctx }) {
           wide
           title="Staff details"
           subtitle="School-admin managed identity record."
-          onClose={() => setEdit(null)}
+          onClose={() => { setEdit(null); setCropFile(null); }}
         >
           <form onSubmit={save}>
             <div className="modal-body">
@@ -1184,15 +1190,22 @@ export function Staff({ ctx }) {
                         );
                         return;
                       }
-                      const r = new FileReader();
-                      r.onload = () =>
-                        setEdit((v) => ({ ...v, photo: r.result }));
-                      r.readAsDataURL(f);
+                      setCropFile(f);
+                      e.target.value = "";
                     }}
                   />
                 </label>
               </div>
+              {library.length > 0 && <LibraryPicker photos={library} onPick={(photo) => selectPhoto(photo.src, photo.name)} />}
+              {cropFile && <PhotoCrop file={cropFile} notify={notify} onCancel={() => setCropFile(null)} onCrop={(src, name) => { selectPhoto(src, name); setCropFile(null); }} />}
               <div className="form-grid">
+                <Field label="Photo number" hint="Enter a photo library number, or upload a photo.">
+                  <input key={edit.photoNo || ""} defaultValue={edit.photoNo || ""} className="upper" onBlur={(event) => {
+                    const photo = findLibraryPhoto(library, event.target.value);
+                    if (photo) selectPhoto(photo.src, photo.name);
+                    event.target.value = photo ? photoNumber(photo.name) : edit.photoNo || "";
+                  }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
+                </Field>
                 {STAFF_FIELDS.filter((f) =>
                   (
                     data.staffFieldScope?.[school.id] ||
@@ -1228,7 +1241,7 @@ export function Staff({ ctx }) {
                       <input
                         required={required}
                         type={t}
-                        className={k === "name" ? "upper" : undefined}
+                        className={["text", "email"].includes(t) ? "upper" : undefined}
                         pattern={k === "phone" ? "[6-9][0-9]{9}" : undefined}
                         value={edit[k] || ""}
                         onChange={(e) =>
@@ -1551,9 +1564,10 @@ export function Classes({ ctx }) {
 }
 export function Promotion({ ctx }) {
   const { data, schoolStudents, school, update, notify, log } = ctx;
-  // Suggest the first session after the one being viewed (or a brand-new next one).
-  const later = data.sessions.map((s) => s.name).filter((n) => n > ctx.session).sort();
-  const suggested = later[0] || nextSession(data.sessions.map((s) => s.name));
+  const canCreate = ctx.live ? ctx.permissions.createSessions : ctx.role !== "school";
+  const otherSessions = data.sessions.map((s) => s.name).filter((n) => n !== ctx.session).sort();
+  const suggested = otherSessions.find((n) => n > ctx.session) ||
+    (canCreate ? nextSession(data.sessions.map((s) => s.name)) : otherSessions[0] || "");
   const [from, setFrom] = useState(data.classes[0]),
     [section, setSection] = useState(data.sections[0] || "A"),
     [to, setTo] = useState(data.classes[1] || data.classes[0]),
@@ -1562,7 +1576,10 @@ export function Promotion({ ctx }) {
     [selected, setSelected] = useState([]),
     [busy, setBusy] = useState(false),
     [result, setResult] = useState(null),
-    [confirm, setConfirm] = useState(false);
+    [confirm, setConfirm] = useState(false),
+    [keepPhotos, setKeepPhotos] = useState(true);
+  const targetSession = normaliseSession(session);
+  const existingTarget = otherSessions.includes(targetSession);
   // Moving to the next class is the usual choice.
   const pickFrom = (c) => {
     setFrom(c);
@@ -1579,10 +1596,14 @@ export function Promotion({ ctx }) {
       notify("Write the session as a year, like 2027 or 2027–28.", "error");
       return;
     }
+    if (!canCreate && !existingTarget) {
+      notify("Select an existing session or ask a Super Admin or your agent to create one.", "error");
+      return;
+    }
     if (ctx.live) {
       setBusy(true);
       try {
-        const r = await ctx.api.post("/students/promote", { ids: picked.map((s) => s.id), toSession: target, className: to, section: targetSection || null });
+        const r = await ctx.api.post("/students/promote", { ids: picked.map((s) => s.id), toSession: target, className: to, section: targetSection || null, keepPhotos });
         setConfirm(false);
         setSelected([]);
         setResult({ ...r, session: target, to, targetSection });
@@ -1621,7 +1642,8 @@ export function Promotion({ ctx }) {
       classNo: to,
       section: targetSection,
       session,
-      status: s.photo ? "In review" : "Draft",
+      ...(keepPhotos ? {} : { photo: "", photoNo: "", photoSource: null, captureAt: null }),
+      status: keepPhotos && s.photo ? "In review" : "Draft",
       promotedFrom: s.id,
     }));
     update((d) =>
@@ -1724,22 +1746,30 @@ export function Promotion({ ctx }) {
               ))}
             </select>
           </Field>
-          <Field label="Into session" hint={data.sessions.some((s) => s.name === normaliseSession(session)) ? "Existing session" : "Will be created"}>
-            <input
-              aria-label="Target academic session"
-              list="promotion-sessions"
-              value={session}
-              onChange={(e) => setSession(e.target.value)}
-              onBlur={() => normaliseSession(session) && setSession(normaliseSession(session))}
-              placeholder={suggested}
-            />
-            <datalist id="promotion-sessions">
-              {[...new Set([...later, suggested])].map((n) => (
-                <option key={n} value={n} />
-              ))}
-            </datalist>
+          <Field label="Into session" hint={!canCreate && !otherSessions.length ? "Ask a Super Admin or your agent to create a session." : undefined}>
+            {canCreate ? (
+              <>
+                <input
+                  aria-label="Target academic session"
+                  list="promotion-sessions"
+                  value={session}
+                  onChange={(e) => setSession(e.target.value)}
+                  onBlur={() => normaliseSession(session) && setSession(normaliseSession(session))}
+                  placeholder={suggested}
+                />
+                <datalist id="promotion-sessions">
+                  {[...new Set([...otherSessions, suggested])].map((name) => <option key={name} value={name} />)}
+                </datalist>
+              </>
+            ) : (
+              <select aria-label="Target academic session" value={session} onChange={(e) => setSession(e.target.value)}>
+                <option value="">Choose a session</option>
+                {otherSessions.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            )}
           </Field>
         </div>
+        <label className="promotion-photo-choice"><input type="checkbox" checked={keepPhotos} onChange={(event) => setKeepPhotos(event.target.checked)} /> Use existing photos in the new session</label>
       </Panel>
       <Panel
         title="Select students"
@@ -1747,7 +1777,7 @@ export function Promotion({ ctx }) {
         action={
           <Button
             icon="up"
-            disabled={!picked.length || !normaliseSession(session) || normaliseSession(session) === ctx.session}
+            disabled={!picked.length || !targetSession || targetSession === ctx.session || (!canCreate && !existingTarget)}
             onClick={() => setConfirm(true)}
           >
             Promote {picked.length} students
@@ -1855,12 +1885,14 @@ export function Promotion({ ctx }) {
 export function Sessions({ ctx }) {
   const { data, update, notify, role, school, availableSchools } = ctx;
   const multi = role !== "school"; // super admin and agents work across schools
+  const canCreate = ctx.live ? ctx.permissions.createSessions : multi;
   const [counts, setCounts] = useState({}),
     [start, setStart] = useState(null), // "next session" dialog
     [makeCurrent, setMakeCurrent] = useState(null), // session to make current
     [editDates, setEditDates] = useState(null),
     [busy, setBusy] = useState(false),
-    [done, setDone] = useState(null);
+    [done, setDone] = useState(null),
+    [removeSession, setRemoveSession] = useState(null);
   const sessions = [...data.sessions].sort((a, b) => b.name.localeCompare(a.name));
   const current = sessions.find((s) => s.active)?.name || "";
   const next = nextSession(sessions.map((s) => s.name));
@@ -1881,6 +1913,7 @@ export function Sessions({ ctx }) {
   }, [ctx.focus]);
   const studentsIn = (name) => (ctx.live ? counts[name] : data.students.filter((x) => x.school === school.id && x.session === name).length);
   function openStart() {
+    if (!canCreate) return;
     setStart({ name: next, ...sessionDates(next), datesTouched: false, current: false, all: false });
   }
   // Viewing a session in the top bar, and keeping every page on it.
@@ -1964,11 +1997,9 @@ export function Sessions({ ctx }) {
       <PageTitle
         eyebrow="ONE SCHOOL YEAR AT A TIME"
         title="Keep every academic year in order."
-        description="Start the next year in one click, move students up, and switch the whole workspace when you are ready."
+        description={canCreate ? "Start the next year, move students up, and switch the workspace when you are ready." : "View and manage the academic sessions available to your school."}
       >
-        <Button icon="plus" onClick={openStart}>
-          Start {next}
-        </Button>
+        {canCreate && <Button icon="plus" onClick={openStart}>Start {next}</Button>}
       </PageTitle>
       {multi && (
         <div className="school-context-picker">
@@ -2035,7 +2066,7 @@ export function Sessions({ ctx }) {
                       <Badge tone={s.active ? "green" : future ? "blue" : "gray"}>{s.active ? "Current" : future ? "Upcoming" : "Past"}</Badge>
                     </td>
                     <td>
-                      <div className="row-actions">
+                      <div className="row-actions session-actions">
                         {s.name !== ctx.session && (
                           <Button variant="text" onClick={() => view(s.name)}>
                             View
@@ -2047,6 +2078,7 @@ export function Sessions({ ctx }) {
                           </Button>
                         )}
                         <IconButton icon="edit" label={"Edit dates of " + s.name} onClick={() => setEditDates({ ...s })} />
+                        {!s.active && n === 0 && <IconButton icon="trash" label={"Delete " + s.name} onClick={() => setRemoveSession(s)} />}
                       </div>
                     </td>
                   </tr>
@@ -2057,6 +2089,28 @@ export function Sessions({ ctx }) {
         </div>
         {!sessions.length && <Empty title="No sessions yet" text={`Start ${next} to begin.`} />}
       </Panel>
+      {removeSession && (
+        <Modal title={`Delete session ${removeSession.name}?`} subtitle="Only an empty session can be deleted." onClose={() => setRemoveSession(null)}>
+          <div className="modal-actions">
+            <Button variant="secondary" onClick={() => setRemoveSession(null)}>Cancel</Button>
+            <Button disabled={busy} onClick={async () => {
+              setBusy(true);
+              try {
+                if (ctx.live) await ctx.api.del(`/schools/${school.id}/sessions/${removeSession.id}`);
+                else update((d) => ({ ...d, sessions: d.sessions.filter((s) => s.name !== removeSession.name) }));
+                if (ctx.session === removeSession.name) ctx.setSession(current);
+                else if (ctx.live) await ctx.reload();
+                setRemoveSession(null);
+                notify("Session deleted.");
+              } catch (error) {
+                notify(error.message, "error");
+              } finally {
+                setBusy(false);
+              }
+            }}>Delete session</Button>
+          </div>
+        </Modal>
+      )}
       <Callout icon="guide">
         <strong>How sessions work:</strong> every student record belongs to one session. The current session is what everyone works in by default: new students, imports, student links, review, dashboards and print batches. Older sessions stay available from the session menu at the top. To move into a new year, start the next session, promote students into it, then make it current.
       </Callout>

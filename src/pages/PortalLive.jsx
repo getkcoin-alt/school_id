@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Callout, DateInput, Field, Icon, Steps } from "../components.jsx";
 import { request } from "../api/client.js";
+import { nativeApp, takePortrait } from "../native.js";
 
 // Student link (Flow 2) against the live API. The invite token comes from the
 // emailed or copied link; after verification a short-lived portal token is used.
@@ -66,6 +67,11 @@ export default function PortalLive({ invite }) {
   const startCamera = () =>
     wrap(async () => {
       if (!consent) throw new Error("Please agree to take a photo for your school ID.");
+      if (nativeApp) {
+        const blob = await takePortrait();
+        await uploadPhoto(blob, "CAMERA");
+        return;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 960 } }, audio: false });
       streamRef.current = stream;
       setCamera(true);

@@ -22,7 +22,7 @@ import {
   schoolFieldList,
 } from "../lib.js";
 import { FIELDS } from "../data.js";
-import { StudentEditor } from "./Students.jsx";
+import { StudentEditor, studentCustomDetails } from "./Students.jsx";
 export function Invitations({ ctx }) {
   const { schoolStudents, data, update, notify, go, school, log } = ctx;
   const [query, setQuery] = useState(""),
@@ -36,7 +36,8 @@ export function Invitations({ ctx }) {
     [message, setMessage] = useState(
       "Your new school ID starts here. Please check your details, take a clear live photo, and submit your form for school approval.",
     ),
-    [outbox, setOutbox] = useState(false);
+    [outbox, setOutbox] = useState(false),
+    [sending, setSending] = useState(false);
   const rows = schoolStudents.filter(
     (s) =>
       s.active &&
@@ -60,7 +61,31 @@ export function Invitations({ ctx }) {
   );
   const all =
     selectable.length > 0 && selectable.every((s) => selected.includes(s.id));
-  const send = () => {
+  const send = async () => {
+    if (sending) return;
+    if (ctx.live) {
+      setSending(true);
+      try {
+        const result = await ctx.api.post("/invitations/email", {
+          studentIds: toSend.map((student) => student.id),
+          message,
+        });
+        setSent(
+          toSend.filter((student) => result.sentIds.includes(student.id)),
+        );
+        setCompose(false);
+        setSelected([]);
+        await ctx.reload();
+        notify(
+          `${result.sent} invitation emails queued.${result.skipped.length ? ` ${result.skipped.length} skipped.` : ""}`,
+        );
+      } catch (error) {
+        notify(error.message, "error");
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const now = new Date().toISOString();
     update((d) =>
       log(
@@ -111,16 +136,18 @@ export function Invitations({ ctx }) {
         title="A personal link for every student."
         description="Use contacts already held by your school. Students fill in their details; you stay in control."
       >
-        <Button
-          variant="secondary"
-          icon="inbox"
-          onClick={() => setOutbox(true)}
-        >
-          Demo outbox{" "}
-          <span className="count-pill">
-            {data.outbox.filter((m) => m.school === school.id).length}
-          </span>
-        </Button>
+        {!ctx.live && (
+          <Button
+            variant="secondary"
+            icon="inbox"
+            onClick={() => setOutbox(true)}
+          >
+            Demo outbox{" "}
+            <span className="count-pill">
+              {data.outbox.filter((m) => m.school === school.id).length}
+            </span>
+          </Button>
+        )}
         <Button
           icon="send"
           disabled={!toSend.length}
@@ -138,7 +165,9 @@ export function Invitations({ ctx }) {
             <strong>Email invitations</strong>
             <p>Personal links using existing school contacts</p>
           </div>
-          <Badge tone="green">Available in preview</Badge>
+          <Badge tone="green">
+            {ctx.live ? "Available" : "Available in preview"}
+          </Badge>
         </div>
         <div className="channel future">
           <span className="channel-icon">
@@ -152,9 +181,9 @@ export function Invitations({ ctx }) {
         </div>
       </div>
       <Callout icon="shield">
-        This frontend preview prepares sample emails and opens the student form.
-        Real email delivery, one-time links, OTP verification, and identity
-        checks need backend integration.
+        {ctx.live
+          ? "Email a personal link to each selected student. Students verify their invitation and submit details and a photo for your review."
+          : "This preview prepares sample emails and opens the student form."}
       </Callout>
       <Panel
         title="Your invitation list"
@@ -256,7 +285,11 @@ export function Invitations({ ctx }) {
                         onClick={async () => {
                           try {
                             const link = ctx.live
-                              ? (await ctx.api.post("/invitations/link", { studentId: s.id })).url
+                              ? (
+                                  await ctx.api.post("/invitations/link", {
+                                    studentId: s.id,
+                                  })
+                                ).url
                               : studentLink(s.id);
                             await navigator.clipboard.writeText(link);
                             notify(
@@ -306,17 +339,19 @@ export function Invitations({ ctx }) {
       {compose && (
         <Modal
           title="Review your invitation email"
-          subtitle={`${toSend.length} recipients · Each email gets a unique demo student link.`}
+          subtitle={`${toSend.length} recipients · Each email gets a personal student link.`}
           onClose={() => setCompose(false)}
         >
           <div className="modal-body">
-            <Field label="Subject">
-              <input
-                value={subject}
-                required
-                onChange={(e) => setSubject(e.target.value)}
-              />
-            </Field>
+            {!ctx.live && (
+              <Field label="Subject">
+                <input
+                  value={subject}
+                  required
+                  onChange={(e) => setSubject(e.target.value)}
+                />
+              </Field>
+            )}
             <Field label="Message">
               <textarea
                 rows="4"
@@ -341,8 +376,9 @@ export function Invitations({ ctx }) {
               </p>
             </div>
             <Callout icon="inbox">
-              Demo only. Emails are saved to the preview outbox and are not
-              delivered to recipients.
+              {ctx.live
+                ? "This sends invitation emails to the selected school contacts."
+                : "Emails are saved to the demo outbox."}
             </Callout>
           </div>
           <div className="modal-actions">
@@ -350,11 +386,15 @@ export function Invitations({ ctx }) {
               Cancel
             </Button>
             <Button
-              disabled={!subject.trim() || !message.trim()}
+              disabled={sending || !subject.trim() || !message.trim()}
               icon="send"
               onClick={send}
             >
-              Simulate email invitations
+              {sending
+                ? "Sending…"
+                : ctx.live
+                  ? "Send invitation emails"
+                  : "Simulate email invitations"}
             </Button>
           </div>
         </Modal>
@@ -370,35 +410,37 @@ export function Invitations({ ctx }) {
               <Icon name="check" size={30} />
             </div>
             <h3 className="centered">
-              {sent.length} {ctx.live ? "emails queued" : "sample emails prepared"}
+              {sent.length}{" "}
+              {ctx.live ? "emails queued" : "sample emails prepared"}
             </h3>
             <p className="centered muted">
               {ctx.live
                 ? "Each student receives a personal link that expires in 14 days. Students without an email can be sent a copied link."
                 : "The demo outbox contains every personal link. No external messages were sent."}
             </p>
-            {!ctx.live && sent.slice(0, 3).map((s) => (
-              <a
-                className="link-row"
-                key={s.id}
-                href={studentLink(s.id)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <Avatar name={s.name} />
-                <span>Open {s.name.split(" ")[0]}’s form</span>
-                <Icon name="external" size={16} />
-              </a>
-            ))}
+            {!ctx.live &&
+              sent.slice(0, 3).map((s) => (
+                <a
+                  className="link-row"
+                  key={s.id}
+                  href={studentLink(s.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Avatar name={s.name} />
+                  <span>Open {s.name.split(" ")[0]}’s form</span>
+                  <Icon name="external" size={16} />
+                </a>
+              ))}
           </div>
           <div className="modal-actions">
             <Button
               onClick={() => {
                 setSent(null);
-                setOutbox(true);
+                if (!ctx.live) setOutbox(true);
               }}
             >
-              View demo outbox
+              {ctx.live ? "Done" : "View demo outbox"}
             </Button>
           </div>
         </Modal>
@@ -461,13 +503,23 @@ export function ReviewQueue({ ctx }) {
     [edit, setEdit] = useState(null),
     [rejection, setRejection] = useState(false);
   // Students who never used their link can be completed and approved here directly.
-  const inTab = (s, t) => (t === "Not submitted" ? ["Draft", "Invited"].includes(s.status) : s.status === t);
+  const inTab = (s, t) =>
+    t === "Not submitted"
+      ? ["Draft", "Invited"].includes(s.status)
+      : s.status === t;
   const list = schoolStudents.filter(
     (s) =>
       inTab(s, tab) &&
       `${s.name} ${s.admission}`.toLowerCase().includes(query.toLowerCase()),
   );
-  const current = chosen ? data.students.find((s) => s.id === chosen) : list[0];
+  const current = list.find((s) => s.id === chosen) || list[0];
+  const canReview = !ctx.live || ctx.permissions.approve;
+  React.useEffect(() => {
+    if (ctx.focus?.type === "student") {
+      setChosen(ctx.focus.id);
+      ctx.clearFocus();
+    }
+  }, [ctx.focus]);
   const approve = () => {
     if (!current) return;
     const fields = schoolFieldList(data, school.id);
@@ -554,19 +606,21 @@ export function ReviewQueue({ ctx }) {
         </div>
       )}
       <div className="review-tabs">
-        {["In review", "Not submitted", "Changes requested", "Approved"].map((t) => (
-          <button
-            className={t === tab ? "active" : ""}
-            key={t}
-            onClick={() => {
-              setTab(t);
-              setChosen(null);
-            }}
-          >
-            {t}
-            <span>{schoolStudents.filter((s) => inTab(s, t)).length}</span>
-          </button>
-        ))}
+        {["In review", "Not submitted", "Changes requested", "Approved"].map(
+          (t) => (
+            <button
+              className={t === tab ? "active" : ""}
+              key={t}
+              onClick={() => {
+                setTab(t);
+                setChosen(null);
+              }}
+            >
+              {t}
+              <span>{schoolStudents.filter((s) => inTab(s, t)).length}</span>
+            </button>
+          ),
+        )}
       </div>
       <div className="review-layout">
         <Panel className="review-list">
@@ -610,7 +664,9 @@ export function ReviewQueue({ ctx }) {
                 <div>
                   <h2>{current.name}</h2>
                   <p>
-                    {current.admission ? `Adm. no. ${current.admission} · ` : ""}
+                    {current.admission
+                      ? `Adm. no. ${current.admission} · `
+                      : ""}
                     {school.name}
                   </p>
                 </div>
@@ -633,7 +689,9 @@ export function ReviewQueue({ ctx }) {
                     <Icon name="camera" />
                     <div>
                       <strong>
-                        {current.photoSource === "Live camera"
+                        {["Live camera", "Live camera capture"].includes(
+                          current.photoSource,
+                        )
                           ? "Live camera photo"
                           : current.photoSource === "Demo capture"
                             ? "Demo camera photo"
@@ -642,17 +700,27 @@ export function ReviewQueue({ ctx }) {
                       <p>
                         {current.captureAt
                           ? new Date(current.captureAt).toLocaleString()
-                          : "Illustration used for this preview"}
+                          : ctx.live
+                            ? "Photo on school record"
+                            : "Illustration used for this preview"}
                       </p>
                     </div>
                     <Badge
                       tone={
-                        current.photoSource === "Live camera" ? "green" : "gray"
+                        ["Live camera", "Live camera capture"].includes(
+                          current.photoSource,
+                        )
+                          ? "green"
+                          : "gray"
                       }
                     >
-                      {current.photoSource === "Live camera"
+                      {["Live camera", "Live camera capture"].includes(
+                        current.photoSource,
+                      )
                         ? "Captured"
-                        : "Preview"}
+                        : ctx.live
+                          ? "Uploaded"
+                          : "Preview"}
                     </Badge>
                   </div>
                   <dl className="details-list">
@@ -664,33 +732,24 @@ export function ReviewQueue({ ctx }) {
                     ).map(([key, label]) => (
                       <div key={key}>
                         <dt>{label}</dt>
-                        <dd>{current[key]}</dd>
+                        <dd>{String(current[key]).toUpperCase()}</dd>
                       </div>
                     ))}
-                    {data.customFields
-                      .filter(
-                        (f) => f.school === school.id && f.audience !== "staff",
-                      )
-                      .map((f) => (
-                        <div key={f.id}>
-                          <dt>{f.name}</dt>
-                          <dd>{current.custom?.[f.id] || "—"}</dd>
-                        </div>
-                      ))}
+                    {studentCustomDetails(data, current.school, current)}
                   </dl>
                 </div>
               </div>
               <div className="review-bottom">
                 {["Draft", "Invited"].includes(current.status) && (
                   <Callout icon="edit">
-                    Not submitted by the student. You can fill in the details and photo with
-                    Edit manually and approve directly; the student link is optional.
+                    Not submitted by the student. You can fill in the details
+                    and photo with Edit manually and approve directly; the
+                    student link is optional.
                   </Callout>
                 )}
                 <Callout icon="shield">
-                  A camera photo alone does not prove identity. Compare it with
-                  the school’s record. Automated liveness and identity
-                  verification are not connected in this preview.
+                  Compare the submitted photo and details with the school’s
+                  records before approving the card.
                 </Callout>
                 {current.note && (
                   <Callout tone="amber">
@@ -728,7 +787,7 @@ export function ReviewQueue({ ctx }) {
                     >
                       Edit manually
                     </Button>
-                    {current.status !== "Approved" && (
+                    {canReview && current.status !== "Approved" && (
                       <>
                         <Button
                           variant="secondary"

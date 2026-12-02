@@ -729,6 +729,9 @@ a:focus-visible {
   z-index: -1;
   cursor: default;
 }
+.notifications-wrap {
+  position: relative;
+}
 .notification-button {
   position: relative;
 }
@@ -1772,69 +1775,44 @@ th:last-child {
   max-width: 330px;
   margin: auto auto 16px;
 }
-:root:has(.modal-overlay[open]) {
-  overflow: hidden;
-}
-#root:has(.modal-overlay[open]) .toast {
-  display: none;
-}
 .modal-overlay {
   position: fixed;
-  inset: var(--dialog-viewport-top, 0px) auto auto
-    var(--dialog-viewport-left, 0px);
-  margin: 0;
-  width: var(--dialog-viewport-width, 100%);
-  height: var(--dialog-viewport-height, 100dvh);
-  max-width: none;
-  max-height: none;
-  border: 0;
-  background: #17212d55;
-  color: var(--ink);
-  overflow: hidden;
+  inset: 0;
+  background: #17212d65;
+  backdrop-filter: blur(4px);
+  z-index: 200;
+  display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
 }
-.modal-overlay[open] {
-  display: flex;
-}
-.modal-overlay::backdrop {
-  background: transparent;
-}
 .modal {
   width: 560px;
   max-width: 100%;
-  max-height: 100%;
+  max-height: 90dvh;
   background: #fff;
   border-radius: 13px;
-  box-shadow: 0 16px 45px #17212d26;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scroll-padding-top: 76px;
+  box-shadow: 0 25px 100px #17212d33;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   animation: modal-in 0.18s ease;
 }
 .modal.wide {
   width: 880px;
 }
-.modal-bar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: #fff;
-}
 .modal-head {
+  padding: 24px 25px 20px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
-  padding: 18px 25px;
+  gap: 15px;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--border);
-  background: #fff;
 }
 .modal-head h2 {
   font-size: 19px;
   letter-spacing: -0.5px;
-  overflow-wrap: anywhere;
 }
 .modal-head p {
   font-size: 13px;
@@ -1842,42 +1820,21 @@ th:last-child {
   line-height: 1.7;
   margin-top: 7px;
   max-width: 650px;
-  overflow-wrap: anywhere;
-}
-.modal-head .icon-btn {
-  flex: none;
 }
 .modal-body {
   padding: 24px 25px;
-}
-.modal-feedback {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 14px 0;
-  padding: 5px 8px 5px 12px;
-  border-radius: 9px;
-  background: #e9f5ee;
-  color: #21533d;
-  font-size: 13px;
-}
-.modal-feedback.error {
-  background: #ffefee;
-  color: #922f37;
-}
-.modal-feedback > span {
+  overflow: auto;
+  min-height: 0;
   flex: 1;
-  overflow-wrap: anywhere;
 }
-.modal-feedback > svg,
-.modal-feedback .icon-btn {
-  flex: none;
-  color: inherit;
+.modal > .modal-body {
+  min-height: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-  .modal {
-    animation: none;
-  }
+.modal > form {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
 }
 .modal-actions {
   padding: 17px 25px;
@@ -3125,7 +3082,7 @@ input[role="switch"]:disabled {
   width: 20px;
 }
 .pdf-preview {
-  height: min(620px, 65dvh);
+  height: 65vh;
   background: #e7e9ed;
   display: flex;
   justify-content: center;
@@ -5250,6 +5207,7 @@ input[role="switch"]:disabled {
     padding: 15px;
   }
   .modal {
+    max-height: 94dvh;
     border-radius: 10px;
   }
   .modal-head {
@@ -5450,6 +5408,10 @@ input[role="switch"]:disabled {
   }
   .role-menu footer {
     font-size: 12px;
+  }
+  .notification-menu {
+    right: -5px;
+    width: 300px;
   }
   .page-title h1 {
     font-size: 24px;
@@ -5793,6 +5755,7 @@ input[role="switch"]:disabled {
     padding: 10px;
   }
   .modal {
+    max-height: 95dvh;
   }
   .modal-body {
     padding: 20px;
@@ -6140,6 +6103,9 @@ input[role="switch"]:disabled {
   .student-footer {
     font-size: 11px;
     line-height: 1.8;
+  }
+  .notification-menu {
+    right: -3px;
   }
   .toast {
     font-size: 13px;
@@ -7446,7 +7412,7 @@ kbd {
 }
 
 /* --- Batches, pickers, custom fields, order forms --- */
-input.upper { text-transform: uppercase; }
+.upper { text-transform: uppercase; }
 input[aria-invalid="true"] { border-color: var(--coral); }
 .batch-kind { margin-bottom: 8px; }
 .small-note { font-size: 13px; margin: 4px 0 12px; }
@@ -7563,3 +7529,44 @@ input.readonly, input[readonly] { background: #f5f6f8; color: var(--muted); curs
 .review-list small { color: var(--muted); font-size: 12.5px; }
 .review-note { font-size: 13px; color: var(--muted); margin: 0; }
 .custom-field-add .field input, .custom-field-add .field select { height: 42px; box-sizing: border-box; }
+
+/* Record details, order forms and academic-session actions */
+.login-consent,
+.promotion-photo-choice,
+.photo-actions,
+.photo-actions > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.promotion-photo-choice { margin: 0 24px 20px; }
+.promotion-form { align-items: start; }
+.promotion-form > svg { align-self: center; }
+.promotion-form > .field { min-width: 0; }
+.session-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.photo-actions { margin: 12px 0; justify-content: space-between; flex-wrap: wrap; }
+.photo-library > div { position: relative; }
+.photo-select { position: absolute; z-index: 1; top: 8px; left: 8px; }
+.photo-crop { display: grid; justify-items: start; gap: 10px; margin: 12px 0 20px; }
+.photo-crop canvas { width: min(100%, 195px); height: auto; border: 2px solid currentColor; border-radius: 6px; }
+.photo-crop label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.photo-conflict { margin: 12px 0; }
+.of-choice-notes { margin-top: 8px; }
+.of-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.of-row { grid-template-columns: minmax(84px, 120px) minmax(0, 1fr); }
+.of-row.full .of-control { min-width: 0; }
+.of-seg { flex-wrap: wrap; }
+.agent-editor .logins,
+.agent-editor .login-row > div,
+.record-view > *,
+.review-content > *,
+.details-list > div { min-width: 0; }
+.details-list dd, .agent-editor .login-row small { overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .of-grid, .of-row, .record-view, .review-content { grid-template-columns: minmax(0, 1fr); }
+  .record-view > .id-card, .review-card .id-card { max-width: 100%; }
+  .details-list { grid-template-columns: minmax(0, 1fr); }
+  .agent-editor .login-row { flex-wrap: wrap; }
+}
+.student-details-form select { text-transform: uppercase; }
+.logins .btn { white-space: normal; }

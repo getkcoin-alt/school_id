@@ -59,7 +59,11 @@ export default function PhoneWorkspace({
         </button>
         <button
           className="phone-role"
-          aria-label={`Switch panel, current panel ${selectedRole.name}`}
+          aria-label={
+            ctx.live
+              ? `Your account, ${selectedRole.name}`
+              : `Switch panel, current panel ${selectedRole.name}`
+          }
           aria-haspopup="dialog"
           onClick={onRoles}
         >
@@ -161,7 +165,9 @@ export default function PhoneWorkspace({
                       }}
                     >
                       <Icon name="user" size={20} />
-                      <span>Switch account</span>
+                      <span>
+                        {ctx.live ? "Your account" : "Switch account"}
+                      </span>
                       <Icon name="chevron" size={16} />
                     </button>
                     <button
@@ -342,7 +348,11 @@ export function PhoneHome({ ctx }) {
           </div>
         </section>
       )}
-      <p className="phone-demo-note">Demo workspace · Sample data</p>
+      <p className="phone-demo-note">
+        {ctx.live
+          ? "Powered by CTC ID SOLUTIONS"
+          : "Demo workspace · Sample data"}
+      </p>
       {importing && (
         <ImportStudents ctx={ctx} onClose={() => setImporting(false)} />
       )}

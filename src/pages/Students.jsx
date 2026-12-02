@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { FIELDS } from "../data.js";
+import { statusToApi } from "../api/mappers.js";
 import {
   PageTitle,
   Panel,
@@ -31,6 +32,78 @@ import {
   exportSheet,
   toDMY,
 } from "../lib.js";
+export function studentCustomDetails(data, schoolId, student) {
+  return data.customFields
+    .filter((field) => field.school === schoolId && field.audience !== "staff" && field.enabled !== false)
+    .map((field) => (
+      <div key={field.id}>
+        <dt>{field.name}</dt>
+        <dd>{String(student.custom?.[field.id] || "—").toUpperCase()}</dd>
+      </div>
+    ));
+}
+
+export const photoNumber = (name) => String(name || "").replace(/\.[a-z0-9]+$/i, "").trim().toUpperCase();
+
+export function findLibraryPhoto(photos, number) {
+  const normalized = photoNumber(number);
+  if (!normalized) return undefined;
+  const exact = photos.find((photo) => photoNumber(photo.name) === normalized);
+  if (exact || !/^\d+$/.test(normalized)) return exact;
+  const matches = photos.filter((photo) => photoNumber(photo.name).match(/\d+$/)?.[0] === normalized);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function PhotoCrop({ file, onCrop, onCancel, notify }) {
+  const canvas = React.useRef(null);
+  const [image, setImage] = useState(null);
+  const [horizontal, setHorizontal] = useState(50);
+  const [vertical, setVertical] = useState(50);
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    const source = new Image();
+    source.onload = () => setImage(source);
+    source.onerror = () => {
+      notify("The selected image could not be opened.", "error");
+      onCancel();
+    };
+    source.src = url;
+    return () => {
+      source.onload = source.onerror = null;
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+  const ratio = 13 / 17;
+  const width = image ? Math.min(image.naturalWidth, image.naturalHeight * ratio) : 0;
+  const height = width / ratio;
+  useEffect(() => {
+    if (!image) return;
+    const left = (image.naturalWidth - width) * horizontal / 100;
+    const top = (image.naturalHeight - height) * vertical / 100;
+    const ctx = canvas.current.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, 650, 850);
+    ctx.drawImage(image, left, top, width, height, 0, 0, 650, 850);
+  }, [image, width, height, horizontal, vertical]);
+  return (
+    <div className="photo-crop">
+      <strong>Crop photo</strong>
+      <span>1.3 in wide × 1.7 in high</span>
+      <canvas ref={canvas} width="650" height="850" aria-label="ID photo crop preview" />
+      {image && image.naturalWidth - width > 1 && (
+        <label>Move left or right <input type="range" min="0" max="100" value={horizontal} onChange={(event) => setHorizontal(Number(event.target.value))} /></label>
+      )}
+      {image && image.naturalHeight - height > 1 && (
+        <label>Move up or down <input type="range" min="0" max="100" value={vertical} onChange={(event) => setVertical(Number(event.target.value))} /></label>
+      )}
+      <div className="button-row">
+        <Button type="button" variant="secondary" onClick={onCancel}>Cancel crop</Button>
+        <Button type="button" disabled={!image} onClick={() => onCrop(canvas.current.toDataURL("image/jpeg", 0.92), file.name)}>Use cropped photo</Button>
+      </div>
+    </div>
+  );
+}
+
 export function StudentEditor({ ctx, student, onClose, onSaved }) {
   const { data, school, update, notify, log } = ctx;
   const [draft, setDraft] = useState(
@@ -61,6 +134,9 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
         },
   );
   const [errors, setErrors] = useState({});
+  const [cropFile, setCropFile] = useState(null);
+  const [duplicate, setDuplicate] = useState(null);
+  const [showDuplicate, setShowDuplicate] = useState(false);
   const fields = schoolFieldList(data, school.id);
   // ID cards print names in capitals, so names are kept that way while typing.
   const UPPER = new Set(["name", "father", "mother"]);
@@ -72,7 +148,6 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
   // A photo comes from one place: the school's photo library or an upload from this device.
   const [photoFrom, setPhotoFrom] = useState(library.length ? "library" : "device");
   // The photo number is the image's file name (DSC_2002.jpg -> DSC_2002).
-  const photoName = (n) => String(n || "").replace(/\.[a-z0-9]+$/i, "").trim().toUpperCase();
   const usedBy = (no) =>
     no &&
     data.students.find((s) => s.id !== draft.id && s.school === school.id && s.session === draft.session && String(s.photoNo || "").trim().toUpperCase() === no);
@@ -80,8 +155,14 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
   // then it can be typed in by hand.
   const [photoNoOpen, setPhotoNoOpen] = useState(false);
   const setPhoto = (photo, source, name) => {
-    const no = photoName(name);
+    const no = photoNumber(name);
     const other = usedBy(no);
+    setDuplicate(other || null);
+    setShowDuplicate(false);
+    if (other && source === "School photo library") {
+      setErrors((e) => ({ ...e, photoNo: `Photo no. ${no} is already used by ${other.name}.` }));
+      return;
+    }
     setPhotoNoOpen(Boolean(other));
     setDraft((d) => ({ ...d, photo, photoSource: source, captureAt: null, photoNo: no }));
     setErrors((e) => ({ ...e, photoNo: other ? `Photo no. ${no} is already used by ${other.name}.` : null }));
@@ -90,6 +171,7 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
   const pickLibrary = (p) => setPhoto(p.src, "School photo library", p.name);
   const clearPhoto = () => {
     setPhotoNoOpen(false);
+    setDuplicate(null);
     setDraft((d) => ({ ...d, photo: "", photoSource: null, photoNo: "" }));
     setErrors((e) => ({ ...e, photoNo: null }));
   };
@@ -156,9 +238,7 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
       notify("Choose a JPG, PNG, or WebP image under 15 MB.", "error");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setPhoto(reader.result, "School admin upload", file.name);
-    reader.readAsDataURL(file);
+    setCropFile(file);
     e.target.value = "";
   };
   return (
@@ -208,7 +288,26 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
           </div>
           {draft.photo && <IconButton icon="trash" label="Remove student photo" onClick={clearPhoto} />}
         </div>
-        <div className="form-grid">
+        {cropFile && <PhotoCrop file={cropFile} notify={notify} onCancel={() => setCropFile(null)} onCrop={(src, name) => { setPhoto(src, "School admin upload", name); setCropFile(null); }} />}
+        {duplicate && (
+          <div className="photo-conflict">
+            <Button type="button" variant="text" onClick={() => setShowDuplicate(!showDuplicate)}>
+              Photo already assigned to {duplicate.name}. {showDuplicate ? "Hide record" : "View record"}
+            </Button>
+            {showDuplicate && (
+              <div className="record-view">
+                <CardPreview student={duplicate} school={school} design={ctx.design} />
+                <dl className="details-list">
+                  {fields.filter(([key]) => duplicate[key]).map(([key, label]) => (
+                    <div key={key}><dt>{label}</dt><dd>{String(duplicate[key]).toUpperCase()}</dd></div>
+                  ))}
+                  {studentCustomDetails(data, school.id, duplicate)}
+                </dl>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="form-grid student-details-form">
           {fields.map(([key, label, type, required]) => (
             <Field
               key={key}
@@ -229,8 +328,12 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
                     setErrors((er) => ({ ...er, photoNo: other ? `Photo no. ${no.trim()} is already used by ${other.name}.` : null }));
                   }}
                 />
-              ) : key === "photoNo" && draft.photo ? (
-                <input value={draft.photoNo || ""} readOnly className="readonly" title="Taken from the photo's file name" />
+              ) : key === "photoNo" ? (
+                <input key={draft.photoNo || ""} defaultValue={draft.photoNo || ""} className="upper" onBlur={(event) => {
+                  const picked = findLibraryPhoto(library, event.target.value);
+                  if (picked) pickLibrary(picked);
+                  event.target.value = picked && !usedBy(photoNumber(picked.name)) ? photoNumber(picked.name) : draft.photoNo || "";
+                }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
               ) : type === "date" ? (
                 <DateInput value={draft[key] || ""} max={key === "dob" ? new Date().toISOString().slice(0, 10) : undefined} onChange={(v) => change(key, v)} />
               ) : optionsFor(type, data) ? (
@@ -247,7 +350,7 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
                 <input
                   type={type}
                   value={draft[key] || ""}
-                  className={UPPER.has(key) ? "upper" : undefined}
+                  className={["text", "email"].includes(type) ? "upper" : undefined}
                   onChange={(e) => change(key, e.target.value)}
                 />
               )}
@@ -294,7 +397,7 @@ export function StudentEditor({ ctx, student, onClose, onSaved }) {
         <Button variant="secondary" onClick={onClose}>
           Cancel
         </Button>
-        <Button icon="check" onClick={save}>
+        <Button icon="check" disabled={Boolean(cropFile)} onClick={save}>
           Save student
         </Button>
       </div>
@@ -552,7 +655,7 @@ function Downloads({ ctx, rows, query }) {
   return <DownloadMenu options={options} note="Downloads follow the tab, class and status filters you have chosen." />;
 }
 /** School photo library search: type part of a photo number (e.g. 20) to find DSC_2002. */
-function LibraryPicker({ photos, onPick }) {
+export function LibraryPicker({ photos, onPick }) {
   const [q, setQ] = useState(""),
     [open, setOpen] = useState(false);
   const term = q.trim().toLowerCase();
@@ -639,10 +742,8 @@ export default function Students({ ctx }) {
   const filtered = schoolStudents.filter(
     (s) =>
       (tab === "All" || s.active === (tab === "Active")) &&
-      (!query ||
-        `${s.name} ${s.admission} ${s.email}`
-          .toLowerCase()
-          .includes(query.toLowerCase())) &&
+      (!query.trim() || [s.name, s.admission, s.email].some((value) =>
+        String(value || "").toLowerCase().includes(query.trim().toLowerCase()))) &&
       (!classNo || s.classNo === classNo) &&
       (!section || s.section === section) &&
       (!status || s.status === status),
@@ -722,7 +823,13 @@ export default function Students({ ctx }) {
             ctx={ctx}
             rows={filtered}
             query={Object.fromEntries(
-              Object.entries({ className: classNo, section }).filter(([, v]) => v),
+              Object.entries({
+                className: classNo,
+                section,
+                status: statusToApi[status],
+                directorySearch: query.trim(),
+                active: tab === "All" ? "" : String(tab === "Active"),
+              }).filter(([, value]) => value),
             )}
           />
         </div>
@@ -1036,9 +1143,10 @@ export default function Students({ ctx }) {
                 {FIELDS.filter((f) => view[f[0]]).map(([key, label]) => (
                   <div key={key}>
                     <dt>{label}</dt>
-                    <dd>{["dob", "admissionDate"].includes(key) ? toDMY(view[key]) : view[key]}</dd>
+                    <dd>{["dob", "admissionDate"].includes(key) ? toDMY(view[key]) : String(view[key]).toUpperCase()}</dd>
                   </div>
                 ))}
+                {studentCustomDetails(data, school.id, view)}
               </dl>
               <Callout icon="camera">
                 Photo source: {view.photoSource || "No photo yet"}.{" "}
@@ -1059,7 +1167,7 @@ export default function Students({ ctx }) {
             >
               Edit details
             </Button>
-            {["school", "super"].includes(ctx.role) && !["Approved", "Submitted for print"].includes(view.status) && (
+            {["school", "super", "premium"].includes(ctx.role) && !["Approved", "Submitted for print"].includes(view.status) && (
               <Button
                 icon="check"
                 onClick={() => {

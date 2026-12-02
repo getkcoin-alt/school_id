@@ -41,6 +41,8 @@ export const fromSchool = (s) => ({
   staffRounds: s.staffRounds,
   currentSession: s.currentSession,
   studentDesignId: s.studentDesignId,
+  staffDesignId: s.staffDesignId,
+  lanyardDesignId: s.lanyardDesignId,
   logoUrl: s.logoUrl,
   studentCount: s.studentCount,
 });
@@ -161,6 +163,7 @@ export const fromStaff = (s) => ({
   section: s.section || "",
   status: title(s.status),
   photo: s.photoUrl || "",
+  photoNo: s.photoNo || "",
   printStatus: STATUS[s.reviewStatus],
   custom: s.extra || {},
 });

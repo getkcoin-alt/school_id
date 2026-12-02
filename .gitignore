@@ -5,3 +5,12 @@ dist/
 *.log
 
 qa-mobile.html
+
+# Private Android release credentials
+*.jks
+*.keystore
+*.signing.properties
+
+.env.qa
+
+artifacts/

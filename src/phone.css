@@ -1014,3 +1014,69 @@
 .photo-picker-results {
   margin-top: 7px;
 }
+
+.phone-save-status {
+  margin: 0 0 12px;
+  color: var(--phone-muted);
+  font-size: 13px;
+}
+.phone-account-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+  background: #fff5e5;
+  border-radius: 12px;
+}
+.phone-account-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.phone-account-summary small {
+  display: block;
+  color: var(--phone-muted);
+  margin-top: 3px;
+}
+.phone-workspace .photo-crop canvas {
+  max-width: 100%;
+}
+.phone-workspace .of-grid,
+.phone-workspace .of-row,
+.phone-workspace .record-view,
+.phone-workspace .review-content {
+  grid-template-columns: minmax(0, 1fr);
+}
+.phone-workspace .form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.phone-workspace input,
+.phone-workspace select,
+.phone-workspace textarea,
+.auth-form input {
+  font-size: 16px;
+}
+.phone-workspace .impersonation-bar,
+.phone-workspace .login-row {
+  flex-wrap: wrap;
+}
+.auth-shell {
+  min-height: 100dvh;
+  padding-top: max(24px, env(safe-area-inset-top));
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+@media (max-width: 520px) {
+  .auth-shell {
+    padding-inline: 16px;
+  }
+  .auth-card {
+    padding: 24px;
+  }
+  .login-consent {
+    align-items: flex-start;
+  }
+}

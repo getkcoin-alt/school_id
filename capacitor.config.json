@@ -1,0 +1,25 @@
+{
+  "appId": "in.idstudio.mobile",
+  "appName": "ID Studio",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "backgroundColor": "#f5f6f9"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "backgroundColor": "#242936",
+      "androidScaleType": "CENTER_INSIDE",
+      "showSpinner": true,
+      "spinnerColor": "#F05656"
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { nativeApp, openFile, saveBlob } from "../native.js";
 import React, { useState, useEffect } from "react";
 import {
   PageTitle,
@@ -87,7 +88,9 @@ function PDFViewer({ file, onClose, notify }) {
       onClose={onClose}
     >
       <div className="pdf-preview">
-        {url ? (
+        {url && nativeApp ? (
+          <Button icon="external" onClick={() => openFile(url, file.name).catch((error) => notify(error.message, "error"))}>Open PDF</Button>
+        ) : url ? (
           <iframe title="School photo PDF preview" src={url} />
         ) : (
           <p>Preparing PDF preview…</p>
@@ -119,9 +122,31 @@ export function PhotoUploads({ ctx }) {
     [busy, setBusy] = useState(false),
     [progress, setProgress] = useState(""),
     [view, setView] = useState(null),
-    [remove, setRemove] = useState(null);
+    [remove, setRemove] = useState(null),
+    [photoSelection, setPhotoSelection] = useState([]),
+    [deleteSelection, setDeleteSelection] = useState(null);
   const uploads = data.uploads.filter((u) => u.school === school.id);
   const images = data.photoLibrary.filter((p) => p.school === school.id);
+  const selected = images.filter((p) => photoSelection.includes(p.id)).map((p) => p.id);
+  const removePhotos = async () => {
+    setBusy(true);
+    try {
+      if (ctx.live) {
+        const result = await ctx.api.post("/media/photos/bulk-delete", { schoolId: school.id, ids: deleteSelection });
+        await ctx.reload();
+        notify(`${result.deleted} photos removed from the library.`);
+      } else {
+        update((d) => ({ ...d, photoLibrary: d.photoLibrary.filter((p) => !deleteSelection.includes(p.id)) }));
+        notify(`${deleteSelection.length} photos removed from the library.`);
+      }
+      setDeleteSelection(null);
+      setPhotoSelection([]);
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
   const choose = (f) => {
     if (!f) return;
     if (!f.name.toLowerCase().endsWith(".pdf") || f.size > 10 * 1024 * 1024) {
@@ -584,23 +609,22 @@ export function PhotoUploads({ ctx }) {
                   }}
                 />
               </label>
+              {images.length > 0 && (
+                <div className="photo-actions">
+                  <label><input type="checkbox" checked={selected.length === images.length} onChange={(event) => setPhotoSelection(event.target.checked ? images.map((p) => p.id) : [])} /> Select all displayed photos</label>
+                  <Button variant="secondary" icon="trash" disabled={!selected.length || busy} onClick={() => setDeleteSelection(selected)}>Remove selected ({selected.length})</Button>
+                </div>
+              )}
               <div className="photo-library">
                 {images.map((p) => (
                   <div key={p.id}>
+                    <label className="photo-select"><input type="checkbox" aria-label={`Select ${p.name}`} checked={selected.includes(p.id)} onChange={(event) => setPhotoSelection((ids) => event.target.checked ? [...ids, p.id] : ids.filter((id) => id !== p.id))} /></label>
                     <img src={p.src} alt={p.name} />
                     <strong>{p.name}</strong>
                     <IconButton
                       icon="trash"
                       label={"Remove " + p.name}
-                      onClick={() => {
-                        update((d) => ({
-                          ...d,
-                          photoLibrary: d.photoLibrary.filter(
-                            (x) => x.id !== p.id,
-                          ),
-                        }));
-                        notify("Photo removed from the library.");
-                      }}
+                      onClick={() => setDeleteSelection([p.id])}
                     />
                   </div>
                 ))}
@@ -614,6 +638,14 @@ export function PhotoUploads({ ctx }) {
             </div>
           </Panel>
         </>
+      )}
+      {deleteSelection && (
+        <Modal title={`Remove ${deleteSelection.length} photo(s) from the library?`} subtitle="Photos linked to existing records and print batches are kept." onClose={() => setDeleteSelection(null)}>
+          <div className="modal-actions">
+            <Button variant="secondary" onClick={() => setDeleteSelection(null)}>Cancel</Button>
+            <Button disabled={busy} onClick={removePhotos}>Remove</Button>
+          </div>
+        </Modal>
       )}
       {view && (
         <PDFViewer file={view} notify={notify} onClose={() => setView(null)} />
@@ -661,9 +693,29 @@ export function Designs({ ctx }) {
       kind: "ID card",
       audience: "Student",
       color: "#326b5b",
+      shared: true,
     });
   const [file, setFile] = useState(null);
   const canUpload = ["super", "premium"].includes(role);
+  const designField = (design) => design.kind === "Lanyard" ? "lanyardDesignId" : design.audience === "Staff" ? "staffDesignId" : "studentDesignId";
+  const selectedDesign = (design) => ctx.live
+    ? school[designField(design)] === design.id
+    : (design.kind === "Lanyard" ? data.lanyard : ctx.design) === design.name;
+  const selectDesign = async (design) => {
+    try {
+      if (ctx.live) {
+        await ctx.api.patch(`/schools/${school.id}`, { [designField(design)]: design.id });
+        await ctx.reload();
+      } else if (design.kind === "Lanyard") {
+        update((current) => ({ ...current, lanyard: design.name }));
+      } else {
+        update((current) => ({ ...current, schoolDesigns: { ...current.schoolDesigns, [school.id]: design.name } }));
+      }
+      notify(`${design.name} selected for ${school.name}.`);
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
   return (
     <>
       <PageTitle
@@ -762,7 +814,7 @@ export function Designs({ ctx }) {
             .filter((d) => filter === "All" || d.kind === filter)
             .map((d) => (
               <div
-                className={`design-tile ${ctx.design === d.name ? "selected" : ""}`}
+                className={`design-tile ${selectedDesign(d) ? "selected" : ""}`}
                 key={d.id}
               >
                 <div
@@ -795,35 +847,14 @@ export function Designs({ ctx }) {
                       {d.kind} · {d.audience}
                     </small>
                   </div>
-                  {d.kind === "ID card" ? (
-                    <Button
-                      variant={ctx.design === d.name ? "soft" : "secondary"}
-                      icon={ctx.design === d.name ? "check" : null}
-                      onClick={() => {
-                        update((x) => ({
-                          ...x,
-                          schoolDesigns: {
-                            ...x.schoolDesigns,
-                            [school.id]: d.name,
-                          },
-                        }));
-                        notify(`${d.name} selected for the card preview.`);
-                      }}
-                    >
-                      {ctx.design === d.name ? "Selected" : "Use design"}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant={data.lanyard === d.name ? "soft" : "secondary"}
-                      icon={data.lanyard === d.name ? "check" : null}
-                      onClick={() => {
-                        update((x) => ({ ...x, lanyard: d.name }));
-                        notify(`${d.name} selected as the school lanyard.`);
-                      }}
-                    >
-                      {data.lanyard === d.name ? "Selected" : "Choose"}
-                    </Button>
-                  )}
+                  <Button
+                    variant={selectedDesign(d) ? "soft" : "secondary"}
+                    icon={selectedDesign(d) ? "check" : null}
+                    disabled={!school.id || selectedDesign(d)}
+                    onClick={() => selectDesign(d)}
+                  >
+                    {selectedDesign(d) ? "Selected" : "Choose"}
+                  </Button>
                   {ctx.live && (role === "super" || (role === "premium" && d.agentId && d.agentId === data.me?.agentId)) && (
                     <IconButton
                       icon="trash"
@@ -857,21 +888,20 @@ export function Designs({ ctx }) {
                 return;
               }
               if (ctx.live) {
-                // Saved on the server so every school of this agent (or all schools, for
-                // ID Card Studio designs) can pick it from the collection.
                 try {
                   await ctx.api.upload("/designs", {
                     name: draft.name.trim(),
                     kind: draft.kind === "Lanyard" ? "LANYARD" : "ID_CARD",
                     audience: draft.audience.toUpperCase(),
                     color: draft.color,
+                    shared: String(role === "super" || draft.shared),
                     files: [file],
                   });
                   await ctx.reload();
                   setUpload(false);
                   setFile(null);
                   setDraft({ ...draft, name: "" });
-                  notify(`${draft.name.trim()} added. ${role === "super" ? "Every school" : "Your schools"} can now choose it.`);
+                  notify(`${draft.name.trim()} added. ${role === "super" || draft.shared ? "Every school" : "Your schools"} can now choose it.`);
                 } catch (err) {
                   notify(err.message, "error");
                 }
@@ -893,6 +923,9 @@ export function Designs({ ctx }) {
             }}
           >
             <div className="modal-body">
+              {ctx.live && role === "premium" && (
+                <label className="login-consent"><input type="checkbox" checked={draft.shared} onChange={(event) => setDraft({ ...draft, shared: event.target.checked })} /> Share this sample with all schools</label>
+              )}
               <div className="form-grid">
                 <Field label="Design name" required>
                   <input
@@ -1772,7 +1805,7 @@ const ORDER_SECTIONS = [
     title: "Card",
     fields: [
       ["schoolLogo", "School logo", ["Received", "Not received", "Not applicable"]],
-      ["cardType", "Card type", ["Normal", "Scratch proof"]],
+      ["cardType", "Card type", ["Glossy Finish", "Scratch Proof"]],
       ["issuingAuthority", "Issuing authority", ["Director", "Principal", "Head Master", "Head Mistress"]],
       ["signature", "Signature", ["Received", "Not received", "Not applicable"]],
     ],
@@ -1782,8 +1815,8 @@ const ORDER_SECTIONS = [
     fields: [
       ["doriType", "Dori type", ["Digital", "Soft", "Mattee", "Border"]],
       ["doriColour", "Dori colour", ["Royal Blue", "Navy Blue", "Red", "Yellow"], false, "Subject to availability"],
+      ["doriCount", "No. of dories", "number", false, "Extra dories must be purchased by the school"],
       ["printOnDories", "Print on dories", "wide"],
-      ["doriCount", "No. of dori", "number", false, "Extra dories must be purchased by the school"],
     ],
   },
   {
@@ -1792,18 +1825,23 @@ const ORDER_SECTIONS = [
       ["holderOrientation", "Orientation", ["Horizontal", "Vertical"]],
       ["holderSticky", "Sticky", ["Sticky", "Non sticky"]],
       ["holderSides", "Sides", ["Single sided", "Double sided"]],
-      ["holderSize", "Size", ["Small", "Normal"]],
+      ["holderSize", "Size", ["Standard Size", "Small Size"]],
       ["attachment", "Attachment", ["With hook", "Without hook"]],
     ],
   },
   {
-    title: "Staff member (from Sonepat)",
+    title: "ID card incharge",
+    fields: [
+      ["inchargeName", "Name"],
+      ["inchargeContact", "Contact no.", "tel"],
+    ],
+  },
+  {
+    title: "Financial section",
     note: "18% GST will be applicable on the overall amount.",
     fields: [
-      ["staffName", "Name"],
-      ["staffContact", "Contact no.", "tel"],
-      ["rate", "Rate (₹)", "number"],
-      ["advance", "Advance (₹)", "number"],
+      ["rate", "Rate per card (₹)", "number"],
+      ["advance", "Advance payment (₹)", "number"],
       ["extraDoriRate", "Rate for extra dories (₹)", "number"],
     ],
   },
@@ -1830,12 +1868,27 @@ const ORDER_TERMS = [
 
 const formValue = (v) => (v === true ? "Yes" : v === false ? "No" : v == null || v === "" ? "—" : String(v));
 
-const ORDER_ADDRESS = "G-16, City Plaza, Near Axis Bank, Old D.C. Road, Sonipat-131001 · (M) 8999428000, 8999424000";
-const orderValue = (d, [k, , t]) => (t === "date" && d[k] ? toDMY(d[k]) : formValue(d[k]));
+const ORDER_FREE_TEXT = new Set(["cardType", "issuingAuthority", "doriType", "doriColour"]);
+const orderDetails = (value) => {
+  const details = value ?? {};
+  return {
+    ...details,
+    inchargeName: details.inchargeName ?? details.staffName,
+    inchargeContact: details.inchargeContact ?? details.staffContact,
+    holderSize: { Normal: "Standard Size", Small: "Small Size" }[details.holderSize] ?? details.holderSize,
+    cardType: details.cardType === "Scratch proof" ? "Scratch Proof" : details.cardType,
+  };
+};
+const orderValue = (details, [key, , type]) => {
+  const value = details[key];
+  const extra = ORDER_FREE_TEXT.has(key) && details[key + "Notes"];
+  if (extra) return [value, extra].filter(Boolean).join(" · ");
+  return type === "date" && value ? toDMY(value) : formValue(value);
+};
 const orderFileName = (f) => `Order form - ${String(f.schoolName || "school").replace(/[^\w\- ]+/g, "")}.pdf`;
 
 function printOrderForm(f) {
-  const d = f.details || {};
+  const d = orderDetails(f.details);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const body =
     ORDER_SECTIONS.map(
@@ -1844,10 +1897,11 @@ function printOrderForm(f) {
           .map((fd) => `<tr><th>${esc(fd[1])}</th><td>${esc(orderValue(d, fd))}</td></tr>`)
           .join("")}</table>`,
     ).join("") + `<h2>Terms &amp; conditions</h2><ol>${ORDER_TERMS.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>`;
+  if (nativeApp) return orderPDF(f);
   const w = window.open("", "_blank");
   if (!w) return;
   w.document.write(
-    `<!doctype html><html><head><meta charset="utf-8"><title>Order form · ${esc(f.schoolName)}</title><style>body{font:13px/1.5 system-ui,sans-serif;margin:28px;color:#111}h1{font-size:22px;margin:0}h2{font-size:14px;margin:18px 0 6px;padding-bottom:3px;border-bottom:1px solid #999;text-transform:uppercase;letter-spacing:.4px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px 8px;border-bottom:1px solid #e3e3e3;vertical-align:top}th{width:38%;font-weight:600}p{color:#555;margin:2px 0}ol{padding-left:18px}</style></head><body><h1>CtC Id Solutions</h1><p>${esc(ORDER_ADDRESS)}</p><p><b>${esc(f.schoolName)}</b>${f.note ? " · " + esc(f.note) : ""}</p>${body}<script>window.onload=()=>window.print()</script></body></html>`,
+    `<!doctype html><html><head><meta charset="utf-8"><title>Order form · ${esc(f.schoolName)}</title><style>body{font:13px/1.5 system-ui,sans-serif;margin:28px;color:#111}h1{font-size:22px;margin:0}h2{font-size:14px;margin:18px 0 6px;padding-bottom:3px;border-bottom:1px solid #999;text-transform:uppercase;letter-spacing:.4px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px 8px;border-bottom:1px solid #e3e3e3;vertical-align:top}th{width:38%;font-weight:600}p{color:#555;margin:2px 0}ol{padding-left:18px}</style></head><body><h1>ORDER FORM</h1><p><b>${esc(f.schoolName)}</b>${f.note ? " · " + esc(f.note) : ""}</p>${body}<script>window.onload=()=>window.print()</script></body></html>`,
   );
   w.document.close();
 }
@@ -1856,7 +1910,7 @@ function printOrderForm(f) {
 async function orderPDF(f) {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4" });
-  const d = f.details || {};
+  const d = orderDetails(f.details);
   const W = 210, L = 16, R = W - 16;
   let y = 18;
   const room = (h) => {
@@ -1865,13 +1919,11 @@ async function orderPDF(f) {
       y = 18;
     }
   };
-  doc.setFont("helvetica", "bold").setFontSize(20).text("CtC Id Solutions", L, y);
-  doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(90).text(ORDER_ADDRESS, R, y, { align: "right", maxWidth: 95 });
+  doc.setFont("helvetica", "bold").setFontSize(20).text("ORDER FORM", L, y);
   y += 8;
   doc.setDrawColor(40).setLineWidth(0.5).line(L, y, R, y);
   y += 7;
-  doc.setTextColor(20).setFontSize(12).setFont("helvetica", "bold").text("ID card order form", L, y);
-  doc.setFont("helvetica", "normal").setFontSize(10).text(f.schoolName || "", R, y, { align: "right" });
+  doc.setTextColor(20).setFont("helvetica", "normal").setFontSize(10).text(f.schoolName || "", L, y);
   y += 4;
   for (const sec of ORDER_SECTIONS) {
     room(16);
@@ -1903,7 +1955,7 @@ async function orderPDF(f) {
     doc.text(lines, L, y);
     y += lines.length * 4;
   }
-  doc.save(orderFileName(f));
+  await saveBlob(orderFileName(f), doc.output("blob"));
 }
 
 /** One order-form field: segmented choice, date, long text or short text. */
@@ -1911,7 +1963,7 @@ function OrderControl({ field: [k, l, t, req], value, set }) {
   if (Array.isArray(t))
     return (
       <div className="of-seg" role="radiogroup" aria-label={l}>
-        {t.map((o) => (
+        {[...t, ...(value && !t.includes(value) ? [value] : [])].map((o) => (
           <button key={o} type="button" role="radio" aria-checked={value === o} className={value === o ? "on" : ""} onClick={() => set(value === o ? "" : o)}>
             {o}
           </button>
@@ -1927,6 +1979,7 @@ function OrderControl({ field: [k, l, t, req], value, set }) {
       type={t === "number" ? "number" : t === "email" ? "email" : t === "tel" ? "tel" : "text"}
       inputMode={t === "number" ? "decimal" : t === "tel" ? "tel" : undefined}
       min={t === "number" ? "0" : undefined}
+      step={t === "number" ? (k === "doriCount" ? "1" : "0.01") : undefined}
       maxLength="200"
       value={value ?? ""}
       onChange={(e) => set(e.target.value)}
@@ -1937,17 +1990,8 @@ function OrderControl({ field: [k, l, t, req], value, set }) {
 function OrderLetterhead({ school }) {
   return (
     <div className="of-letterhead">
-      <div className="of-brand">
-        <strong>CtC</strong> Id Solutions
-      </div>
-      <div className="of-address">
-        G-16, City Plaza, Near Axis Bank
-        <br />
-        Old D.C. Road, Sonipat-131001
-        <br />
-        (M) 8999428000, 8999424000
-      </div>
-      {school && <div className="of-for">ID card order form · {school}</div>}
+      <div className="of-brand">Order form</div>
+      {school && <div className="of-for">{school}</div>}
     </div>
   );
 }
@@ -1971,7 +2015,7 @@ function OrderFormEditor({ ctx, form, schools, onClose }) {
   const [schoolId, setSchoolId] = useState(first);
   // "fill": the CtC form on screen; "upload": only a scan or photo of a filled paper form.
   const [mode, setMode] = useState(form && !form.details ? "upload" : "fill");
-  const [d, setD] = useState(form?.details || prefill(first));
+  const [d, setD] = useState(form?.details ? orderDetails(form.details) : prefill(first));
   const [note, setNote] = useState(form?.note || "");
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -1984,14 +2028,15 @@ function OrderFormEditor({ ctx, form, schools, onClose }) {
     setBusy(true);
     try {
       if (live) {
-        if (form) await ctx.api.patch(`/media/order-forms/${form.id}`, { ...(details ? { details } : {}), note });
+        if (form && file) await ctx.api.upload(`/media/order-forms/${form.id}/signed-copy`, { file, note, ...(details ? { details: JSON.stringify(details) } : {}) });
+        else if (form) await ctx.api.patch(`/media/order-forms/${form.id}`, { ...(details ? { details } : {}), note });
         else await ctx.api.upload("/media/order-forms", { schoolId, ...(details ? { details: JSON.stringify(details) } : {}), ...(note ? { note } : {}), ...(file ? { file } : {}) });
         await ctx.reload();
       } else
         update((data) => ({
           ...data,
           orderForms: form
-            ? (data.orderForms || []).map((f) => (f.id === form.id ? { ...f, details: details || f.details, note } : f))
+            ? (data.orderForms || []).map((f) => (f.id === form.id ? { ...f, details: details || f.details, note, fileName: file?.name || f.fileName } : f))
             : [{ id: uid("OF"), school: schoolId, schoolId, schoolName: schoolOf(schoolId)?.name, fileName: file?.name || null, details, note, createdAt: new Date().toISOString() }, ...(data.orderForms || [])],
         }));
       notify(form ? "Order form updated." : `Order form saved. ${schoolOf(schoolId)?.name || "The school"} can now see it.`);
@@ -2036,11 +2081,9 @@ function OrderFormEditor({ ctx, form, schools, onClose }) {
                 ))}
               </select>
             </Field>
-            {!form && (
-              <Field label={mode === "upload" ? "Filled order form" : "Signed copy (optional)"} required={mode === "upload"} hint="PDF or photo, up to 10 MB">
-                <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-              </Field>
-            )}
+            <Field label={mode === "upload" && !form ? "Filled order form" : "Signed copy (optional)"} required={mode === "upload" && !form} hint={form?.fileName ? `Current file: ${form.fileName}. Choose a file to replace it.` : "PDF or photo, up to 10 MB"}>
+              <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required={mode === "upload" && !form} onChange={(e) => setFile(e.target.files?.[0] || null)} />
+            </Field>
           </div>
           {mode === "fill" && (
             <div className="of-sheet">
@@ -2052,7 +2095,7 @@ function OrderFormEditor({ ctx, form, schools, onClose }) {
                   <div className="of-grid">
                     {sec.fields.map((fd) => {
                       const [k, l, t, req, hint] = fd;
-                      const full = Array.isArray(t) || t === "wide";
+                      const full = t === "wide" || ["schoolName", "cardType", "issuingAuthority", "doriType", "holderOrientation", "holderSticky", "holderSides", "holderSize", "attachment", "schoolLogo", "signature"].includes(k);
                       return (
                         <div key={k} className={`of-row${full ? " full" : ""}`}>
                           <span className="of-label">
@@ -2061,6 +2104,9 @@ function OrderFormEditor({ ctx, form, schools, onClose }) {
                           </span>
                           <div className="of-control">
                             <OrderControl field={fd} value={d[k]} set={(v) => set(k, v)} />
+                            {ORDER_FREE_TEXT.has(k) && (
+                              <input className="of-choice-notes" aria-label={`${l} custom text or notes`} placeholder="Other / specify…" maxLength="200" value={d[k + "Notes"] || ""} onChange={(e) => set(k + "Notes", e.target.value)} />
+                            )}
                             {hint && <small>{hint}</small>}
                           </div>
                         </div>
@@ -2097,7 +2143,7 @@ function OrderFormEditor({ ctx, form, schools, onClose }) {
 }
 
 function OrderFormView({ form, onClose }) {
-  const d = form.details || {};
+  const d = orderDetails(form.details);
   return (
     <Modal wide title={`Order form · ${form.schoolName}`} subtitle={`Added on ${fmtDate(form.createdAt)}${form.note ? " · " + form.note : ""}`} onClose={onClose}>
       <div className="modal-body">
@@ -2112,7 +2158,7 @@ function OrderFormView({ form, onClose }) {
                 {sec.note && <p className="of-note">{sec.note}</p>}
                 <dl className="of-grid">
                   {sec.fields.map((fd) => (
-                    <div key={fd[0]} className={`of-row${fd[2] === "wide" ? " full" : ""}`}>
+                    <div key={fd[0]} className={`of-row${(fd[2] === "wide" || fd[0] === "schoolName") ? " full" : ""}`}>
                       <dt className="of-label">{fd[1]}</dt>
                       <dd>{orderValue(d, fd)}</dd>
                     </div>
@@ -2166,7 +2212,7 @@ export function OrderFormsPage({ ctx }) {
     .filter((f) => !query.trim() || String(f.schoolName || "").toLowerCase().includes(query.trim().toLowerCase()));
   const download = (f) => {
     if (f.details) orderPDF(f).catch((e) => notify(e.message, "error"));
-    else if (f.url) window.open(f.url, "_blank", "noopener");
+    else if (f.url) openFile(f.url, f.fileName || "order-form.pdf").catch((error) => notify(error.message, "error"));
     else notify("This order form has no file to download.", "error");
   };
   const remove = async (f) => {
@@ -2234,7 +2280,7 @@ export function OrderFormsPage({ ctx }) {
                     <td className="row-actions">
                       <IconButton icon="eye" label={`View order form for ${f.schoolName}`} onClick={() => setView(f)} />
                       <IconButton icon="download" label={`Download order form for ${f.schoolName}`} onClick={() => download(f)} />
-                      {canManage && f.details && <IconButton icon="edit" label={`Edit order form for ${f.schoolName}`} onClick={() => setEdit(f)} />}
+                      {canManage && <IconButton icon="edit" label={`Edit order form for ${f.schoolName}`} onClick={() => setEdit(f)} />}
                       {canManage && <IconButton icon="trash" label={`Delete order form for ${f.schoolName}`} onClick={() => remove(f)} />}
                     </td>
                   </tr>
